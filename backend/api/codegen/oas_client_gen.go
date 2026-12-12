@@ -11,7 +11,6 @@ import (
 	"github.com/go-faster/errors"
 	"github.com/ogen-go/ogen/conv"
 	ht "github.com/ogen-go/ogen/http"
-	"github.com/ogen-go/ogen/ogenerrors"
 	"github.com/ogen-go/ogen/uri"
 )
 
@@ -32,9 +31,12 @@ type Invoker interface {
 type RulesWorkerInvoker interface {
 	// SubmitTicks invokes submitTicks operation.
 	//
-	// Send ticks through the same Rules Worker processing as WebSocket ticks. For each symbol, timestamps
-	// must never move backwards relative to committed ticks or earlier ticks in the batch. Equal
-	// timestamps are valid. On HTTP 400 the entire batch is rejected, including any valid prefix.
+	// Send evaluation ticks without authentication. Use Content-Type application/json. A batch may include
+	// market symbols and EVAL: symbols. Both use the same Rules Worker evaluation code. Submitting a
+	// market symbol updates its live state. Use a separate deployment for evaluation if isolation is
+	// required. For each symbol, timestamps must never move backwards relative to committed ticks or
+	// earlier ticks in the batch. Equal timestamps are valid. On HTTP 400 the entire batch is rejected,
+	// including any valid prefix.
 	//
 	// Symbols starting with `EVAL:` only receive these ticks. They use no WebSocket subscription or REST
 	// warm-up. Time advances with their ticks. The first tick in the next interval closes the previous
@@ -142,12 +144,11 @@ type WebAPIInvoker interface {
 // Client implements OAS client.
 type Client struct {
 	serverURL *url.URL
-	sec       SecuritySource
 	baseClient
 }
 
 // NewClient initializes new Client defined by OAS.
-func NewClient(serverURL string, sec SecuritySource, opts ...ClientOption) (*Client, error) {
+func NewClient(serverURL string, opts ...ClientOption) (*Client, error) {
 	u, err := url.Parse(serverURL)
 	if err != nil {
 		return nil, err
@@ -160,7 +161,6 @@ func NewClient(serverURL string, sec SecuritySource, opts ...ClientOption) (*Cli
 	}
 	return &Client{
 		serverURL:  u,
-		sec:        sec,
 		baseClient: c,
 	}, nil
 }
@@ -1001,9 +1001,12 @@ func (c *Client) sendLoginUser(ctx context.Context, request *LoginRequest, param
 
 // SubmitTicks invokes submitTicks operation.
 //
-// Send ticks through the same Rules Worker processing as WebSocket ticks. For each symbol, timestamps
-// must never move backwards relative to committed ticks or earlier ticks in the batch. Equal
-// timestamps are valid. On HTTP 400 the entire batch is rejected, including any valid prefix.
+// Send evaluation ticks without authentication. Use Content-Type application/json. A batch may include
+// market symbols and EVAL: symbols. Both use the same Rules Worker evaluation code. Submitting a
+// market symbol updates its live state. Use a separate deployment for evaluation if isolation is
+// required. For each symbol, timestamps must never move backwards relative to committed ticks or
+// earlier ticks in the batch. Equal timestamps are valid. On HTTP 400 the entire batch is rejected,
+// including any valid prefix.
 //
 // Symbols starting with `EVAL:` only receive these ticks. They use no WebSocket subscription or REST
 // warm-up. Time advances with their ticks. The first tick in the next interval closes the previous
@@ -1058,39 +1061,6 @@ func (c *Client) sendSubmitTicks(ctx context.Context, request *TickBatch, params
 			return nil
 		}); err != nil {
 			return res, errors.Wrap(err, "encode header")
-		}
-	}
-
-	{
-		type bitset = [1]uint8
-		var satisfied bitset
-		{
-
-			switch err := c.securityEvalBearer(ctx, SubmitTicksOperation, r); {
-			case err == nil: // if NO error
-				satisfied[0] |= 1 << 0
-			case errors.Is(err, ogenerrors.ErrSkipClientSecurity):
-				// Skip this security.
-			default:
-				return res, errors.Wrap(err, "security \"EvalBearer\"")
-			}
-		}
-
-		if ok := func() bool {
-		nextRequirement:
-			for _, requirement := range []bitset{
-				{0b00000001},
-			} {
-				for i, mask := range requirement {
-					if satisfied[i]&mask != mask {
-						continue nextRequirement
-					}
-				}
-				return true
-			}
-			return false
-		}(); !ok {
-			return res, ogenerrors.ErrSecurityRequirementIsNotSatisfied
 		}
 	}
 

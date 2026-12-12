@@ -6,6 +6,7 @@ import (
 	"maps"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -14,6 +15,32 @@ import (
 type Indicator struct {
 	Name   string
 	Params map[string]string
+}
+
+// IndicatorOutputs lists known response fields with the default first, or nil for provider-defined outputs.
+func IndicatorOutputs(name string) []string {
+	name = strings.ToLower(name)
+	switch name {
+	case "macd":
+		return []string{"macd", "macd_signal", "macd_hist"}
+	case "bbands":
+		return []string{"upper_band", "middle_band", "lower_band"}
+	case "sma", "ema", "rsi", "roc":
+		return []string{name}
+	default:
+		return nil
+	}
+}
+
+// Output identifies a selected line that must never fall back to another response field.
+func (i Indicator) Output() (string, bool) {
+	if output, ok := i.Params["output"]; ok {
+		return output, true
+	}
+	if outputs := IndicatorOutputs(i.Name); len(outputs) > 1 {
+		return outputs[0], true
+	}
+	return "", false
 }
 
 // Key includes all parameters in stable order with unambiguous escaping.
@@ -80,8 +107,21 @@ func (p *compiler) parseIndicator(value any) (operand, error) {
 		return operand{}, err
 	}
 	i := Indicator{Name: name, Params: make(map[string]string)}
+	if raw, supplied := node["output"]; supplied {
+		output, _ := raw.(string)
+		outputs := IndicatorOutputs(name)
+		if len(outputs) > 0 && !slices.Contains(outputs, output) {
+			return operand{}, errors.New("invalid indicator.output for " + name + " (expected " + strings.Join(outputs, ", ") + ")")
+		}
+		if strings.TrimSpace(output) == "" || output == "datetime" {
+			return operand{}, errors.New("indicator.output must name a numeric response field")
+		}
+		i.Params["output"] = output
+	} else if output, ok := i.Output(); ok {
+		i.Params["output"] = output
+	}
 	for key, raw := range node {
-		if key == "name" || key == "interval" {
+		if key == "name" || key == "interval" || key == "output" {
 			continue
 		}
 		v, err := parameter(key, raw)
@@ -106,7 +146,7 @@ func parameter(key string, raw any) (string, error) {
 		return "", errors.New("indicator parameter names must contain only letters, digits and underscores and start with a letter")
 	}
 	switch strings.ToLower(key) {
-	case "name", "interval", "symbol", "symbols", "apikey", "api_key", "outputsize",
+	case "name", "interval", "symbol", "symbols", "apikey", "api_key", "output", "outputsize",
 		"start_date", "end_date", "date", "order", "format", "timezone", "exchange",
 		"country", "mic_code", "type", "isin", "figi", "cusip", "dp", "delimiter",
 		"prepost", "previous_close", "adjust":

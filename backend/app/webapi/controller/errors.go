@@ -36,13 +36,10 @@ func writeHandlerError(ctx context.Context, w http.ResponseWriter, _ *http.Reque
 
 func classify(err error) (int, string) {
 	var large *http.MaxBytesError
-	var security *ogenerrors.SecurityError
 	var param *ogenerrors.DecodeParamError
 	var request *ogenerrors.DecodeRequestError
 	var media *validate.InvalidContentTypeError
 	switch {
-	case errors.As(err, &security):
-		return 401, "A valid evaluation bearer token is required."
 	case errors.As(err, &large):
 		return 413, "Reduce the request body to 1 MiB or less."
 	case errors.As(err, &media):
@@ -108,7 +105,7 @@ func ruleError(err error) string {
 		if strings.Contains(detail, "MaxDecodeExponent") {
 			return "The numeric exponent in condition is too large."
 		}
-		for _, key := range []string{"mode", "value", "interval", "time_period", "name", "symbols", "op", "left", "right"} {
+		for _, key := range []string{"mode", "value", "output", "interval", "time_period", "name", "symbols", "op", "left", "right"} {
 			if strings.Contains(detail, `field "`+key+`"`) {
 				field = key
 				break
@@ -118,6 +115,8 @@ func ruleError(err error) string {
 	switch field {
 	case "mode":
 		return "mode must be stream or daily. Omit mode for automatic selection."
+	case "output":
+		return "indicator.output must be a nonempty string naming a line of the indicator."
 	case "interval":
 		return "indicator.interval must be one of 1day, 1min, 5min or 1h."
 	case "time_period":

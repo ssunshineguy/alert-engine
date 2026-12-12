@@ -1374,6 +1374,12 @@ func (s *Indicator) encodeFields(e *jx.Encoder) {
 		s.Interval.Encode(e)
 	}
 	{
+		if s.Output.Set {
+			e.FieldStart("output")
+			s.Output.Encode(e)
+		}
+	}
+	{
 		if s.TimePeriod.Set {
 			e.FieldStart("time_period")
 			s.TimePeriod.Encode(e)
@@ -1388,10 +1394,11 @@ func (s *Indicator) encodeFields(e *jx.Encoder) {
 	}
 }
 
-var jsonFieldsNameOfIndicator = [3]string{
+var jsonFieldsNameOfIndicator = [4]string{
 	0: "name",
 	1: "interval",
-	2: "time_period",
+	2: "output",
+	3: "time_period",
 }
 
 // Decode decodes Indicator from json.
@@ -1425,6 +1432,16 @@ func (s *Indicator) Decode(d *jx.Decoder) error {
 				return nil
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"interval\"")
+			}
+		case "output":
+			if err := func() error {
+				s.Output.Reset()
+				if err := s.Output.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"output\"")
 			}
 		case "time_period":
 			if err := func() error {

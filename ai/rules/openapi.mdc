@@ -24,19 +24,19 @@ Describe the Web API and recursive rule schema in split OpenAPI 3.1 sources. Ver
 
 - Use the exact paths `/users/{user_id}/rules`, `/users/{user_id}/rules/{rule_id}`, `/users/{user_id}/rules/{rule_id}/backtest`, `/users/{user_id}/alerts` and `/eval/ticks`. Never insert a version prefix.
 - Use camelCase verb-noun operation IDs such as `createRule` and snake_case parameters, JSON fields and enum values.
-- Use UTC RFC 3339 `date-time` for tick `timestamp`, alert `triggered_at` (event time), `detected_at` (detection time) and `since`. Backtest `triggered_at` is the candle date in `YYYY-MM-DD` format.
+- Use UTC RFC 3339 `date-time` for tick `timestamp`, alert `triggered_at` (WebSocket receipt, evaluation tick time or candle close), `detected_at` (detection time) and `since`. Backtest `triggered_at` is the candle date in `YYYY-MM-DD` format.
 
 ## Operations
 
 - Provide tags, a summary, a description and examples for each applicable request body and successful response. Keep internal probes outside the public contract.
-- Document the [HTTP statuses and error bodies](http-api.mdc), optional request and returned `X-Request-ID` headers, and bearer security only on eval ticks. Return `404` for resources belonging to another user.
+- Document the [HTTP statuses and error bodies](http-api.mdc), optional request and returned `X-Request-ID` headers, and public access to evaluation ticks. Return `404` for resources belonging to another user.
 - Rule creation returns `201` with `rule_id`. Wrap lists in `rules` or `alerts`, including empty arrays. Listed rules include `rule_id`, `name`, `symbols` and `condition`.
 - List alerts oldest first by `detected_at >= since`. Include `alert_id`, `rule_id`, `symbol`, `triggered_at`, `detected_at` and `values`. Backtests take `days` trading days and return `alerts` with `symbol`, `triggered_at` and `values`.
 - Eval requests contain a `ticks` array with `symbol`, `price` and `timestamp` per item. Document batch atomicity, timestamp ordering and when `accepted` is returned.
 
 ## Schemas
 
-- Close fixed request shapes with `additionalProperties: false`. Permit indicator-specific parameters. Require nonempty `symbols` and support `EVAL:` symbols.
+- Close fixed request shapes with `additionalProperties: false`. Document `indicator.output` and its defaults. Permit indicator-specific parameters. Require nonempty `symbols` and support `EVAL:` symbols.
 - Declare tick prices and operand constants as JSON numbers (`type: number`), e.g. `{"value":0.10000000000000001}`. Preserve [exact decimal values](architecture.mdc#monetary-values) through parsing, generated adapters and serialization. Avoid binary float conversions. Accept zero.
 - Use recursive `oneOf` with required keys for `all`, `any` or a `left` / `op` / `right` comparison. Both operands admit `value`, `price`, `indicator` or `field`. Keep the evaluator's untagged shapes. Avoid `allOf` inheritance.
 - Document `gt`, `gte`, `lt`, `lte`, `crosses_above` and `crosses_below`. Support stream intervals `1min`, `5min`, `1h` and daily `1day`. Return `400` with a reason for unsupported intervals or invalid rules.

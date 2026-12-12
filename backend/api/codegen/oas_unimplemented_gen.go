@@ -125,9 +125,12 @@ func (UnimplementedHandler) LoginUser(ctx context.Context, req *LoginRequest, pa
 
 // SubmitTicks implements submitTicks operation.
 //
-// Send ticks through the same Rules Worker processing as WebSocket ticks. For each symbol, timestamps
-// must never move backwards relative to committed ticks or earlier ticks in the batch. Equal
-// timestamps are valid. On HTTP 400 the entire batch is rejected, including any valid prefix.
+// Send evaluation ticks without authentication. Use Content-Type application/json. A batch may include
+// market symbols and EVAL: symbols. Both use the same Rules Worker evaluation code. Submitting a
+// market symbol updates its live state. Use a separate deployment for evaluation if isolation is
+// required. For each symbol, timestamps must never move backwards relative to committed ticks or
+// earlier ticks in the batch. Equal timestamps are valid. On HTTP 400 the entire batch is rejected,
+// including any valid prefix.
 //
 // Symbols starting with `EVAL:` only receive these ticks. They use no WebSocket subscription or REST
 // warm-up. Time advances with their ticks. The first tick in the next interval closes the previous

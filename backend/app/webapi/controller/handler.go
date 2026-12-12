@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ogen-go/ogen/ogenerrors"
 	"github.com/shopspring/decimal"
 
 	api "alert-engine/backend/api/codegen"
@@ -37,7 +36,7 @@ type handler struct {
 // New mounts the contract router behind admission and request ID handling.
 func New(store Store, logger *slog.Logger) (http.Handler, error) {
 	h := handler{store: store}
-	router, err := api.NewServer(h, h,
+	router, err := api.NewServer(h,
 		api.WithErrorHandler(writeHandlerError),
 		api.WithNotFound(func(w http.ResponseWriter, _ *http.Request) { fail(w, 404, "Route not found.") }),
 		api.WithMethodNotAllowed(func(w http.ResponseWriter, _ *http.Request, allowed string) {
@@ -49,18 +48,19 @@ func New(store Store, logger *slog.Logger) (http.Handler, error) {
 		return nil, err
 	}
 	routes := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if route, ok := router.FindPath(r.Method, r.URL); ok && route.Name() == api.ListAlertsOperation {
-			h.alerts(w, r, route.Args()[0])
-			return
+		if route, ok := router.FindPath(r.Method, r.URL); ok {
+			switch route.Name() {
+			case api.ListAlertsOperation:
+				h.alerts(w, r, route.Args()[0])
+				return
+			case api.SubmitTicksOperation:
+				fail(w, 404, "Route not found.")
+				return
+			}
 		}
 		router.ServeHTTP(w, r)
 	})
 	return requests(routes, logger, 32), nil
-}
-
-// HandleEvalBearer denies tick submission until the evaluation worker is connected.
-func (handler) HandleEvalBearer(ctx context.Context, _ api.OperationName, _ api.EvalBearer) (context.Context, error) {
-	return ctx, ogenerrors.ErrSkipServerSecurity
 }
 
 func requestID(ctx context.Context) api.RequestId { return api.RequestId(webapi.RequestID(ctx)) }

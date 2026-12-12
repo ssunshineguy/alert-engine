@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Alert Engine API
-  version: 0.2.0
+  version: 0.3.0
   description: |
     Define one market rule for one or more symbols. Run it against daily candles
     or read the alerts it produces on a live stream.
@@ -18,7 +18,7 @@ info:
     **Access.** The web app calls `POST /login` to create or reuse a login.
     API clients can use the login directly as `user_id` without signing in.
     Anyone who knows the login can read and change its rules and read its alerts.
-    Only `POST /eval/ticks` requires a bearer token.
+    `POST /eval/ticks` is public. Ticks for a market symbol share its live state.
 
     Send an optional `X-Request-ID` to correlate a call with its response.
     The service returns the accepted ID or generates one. Errors contain
@@ -57,9 +57,3 @@ paths:
     $ref: ./paths/instruments.yaml
   /metrics:
     $ref: ./paths/metrics.yaml
-components:
-  securitySchemes:
-    EvalBearer:
-      type: http
-      scheme: bearer
-      description: Evaluation token issued by the organizer. Only required for tick submission.

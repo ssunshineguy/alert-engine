@@ -43,8 +43,8 @@ func run(ctx context.Context, args []string) int {
 	}
 	slog.SetDefault(log)
 	cfg, err := pgxpool.ParseConfig("")
-	key, token, password := secret("TWELVE_DATA_KEY_FILE"), secret("EVAL_TOKEN_FILE"), secret("PGPASSWORD_FILE")
-	if err != nil || len(args) != 0 || key == "" || token == "" || password == "" {
+	key, password := secret("TWELVE_DATA_KEY_FILE"), secret("PGPASSWORD_FILE")
+	if err != nil || len(args) != 0 || key == "" || password == "" {
 		log.Error("check arguments, PostgreSQL settings and secret files")
 		return 1
 	}
@@ -64,7 +64,7 @@ func run(ctx context.Context, args []string) int {
 	}
 	store := repository.Store{Pool: pool}
 	engine := worker.Worker{Store: store, Now: time.Now}
-	routes, err := controller.New(engine, token, log)
+	routes, err := controller.New(engine, log)
 	if err != nil {
 		log.Error("cannot build worker routes")
 		return 1

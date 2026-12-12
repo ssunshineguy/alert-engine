@@ -47,6 +47,15 @@ post:
                   - left: {price: {}}
                     op: gt
                     right: {indicator: {name: sma, interval: 1day, time_period: 20}}
+          signal:
+            summary: Compare the MACD signal line with zero
+            value:
+              name: Daily MACD signal above zero
+              symbols: [AAPL]
+              condition:
+                left: {indicator: {name: macd, interval: 1day, output: macd_signal}}
+                op: gt
+                right: {value: 0}
           multiSymbol:
             summary: A separate crossing for each symbol
             value:

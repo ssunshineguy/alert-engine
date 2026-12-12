@@ -80,7 +80,7 @@ func TestRejectInvalidInput(t *testing.T) {
 		{rules, strings.Replace(valid, `"name":`, `"mode":"auto","name":`, 1), 400, "mode"},
 		{rules, strings.Replace(valid, `"name":`, `"mode":null,"name":`, 1), 400, "mode"},
 		{rules, `{"mode":"stream","name":"wrong","symbols":["AAPL"],"condition":{"left":{"indicator":{"name":"rsi","interval":"1day"}},"op":"gt","right":{"value":50}}}`, 400, "mode"},
-		{"/eval/ticks", `{"ticks":[]}`, 401, "bearer"},
+		{"/eval/ticks", `{"ticks":[]}`, 404, "Route"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.reason, func(t *testing.T) {

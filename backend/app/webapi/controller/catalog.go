@@ -68,6 +68,16 @@ func metricParameters(code string, raw []byte) (api.MetricParameters, error) {
 		return nil, err
 	}
 	result := make(api.MetricParameters, len(fields)+1)
+	outputs := condition.IndicatorOutputs(code)
+	if len(outputs) > 0 {
+		delete(fields, "output")
+	}
+	if len(outputs) > 1 {
+		result["output"] = api.MetricParameter{
+			Type: api.MetricParameterTypeSelect, Label: api.NewOptString("Output"),
+			Options: outputs, Default: api.NewOptMetricParameterDefault(api.NewStringMetricParameterDefault(outputs[0])),
+		}
+	}
 	for key, field := range fields {
 		for old, newName := range map[string]string{"range": "options", "min_range": "min", "max_range": "max"} {
 			if val, ok := field[old]; ok && field[newName] == nil {
