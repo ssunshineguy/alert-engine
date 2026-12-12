@@ -1,0 +1,48 @@
+---
+description: Tests and verification for all code, including Python and tooling
+globs: "**/*.go,**/*.py,**/*.sql,backend/tests/**,**/scripts/**,Makefile,backend/Makefile,backend/build/**,**/Dockerfile,backend/compose.yaml"
+paths:
+  - "**/*.go"
+  - "**/*.py"
+  - "**/*.sql"
+  - "backend/tests/**"
+  - "**/scripts/**"
+  - Makefile
+  - backend/Makefile
+  - "backend/build/**"
+  - "**/Dockerfile"
+  - backend/compose.yaml
+alwaysApply: false
+---
+
+# Tests
+
+- Run end-to-end checks for every code change including Go, Python, tests, scripts, tooling and generated code. Include SQL and Compose changes. Add or update a scenario when behavior changes. For an authorized behavior-preserving refactor, reuse a scenario that exercises the changed path. Manual happy-path checks or unit tests alone do not satisfy the application e2e requirement.
+- Verify every implemented workflow end to end. For the AI setup, run `make ai-setup`, `make ai-check` and `python3 -B scripts/test_ai_check.py`. Report these results separately from application checks. When PostgreSQL is present, run the full database suite. Apply changed migrations twice on a disposable database and compare schema snapshots. From the first API operation onward, run the complete API e2e suite on every code diff, including isolated tooling edits.
+- Prose-only changes do not require e2e. Scope and README review apply to every diff. Use the [guard outcomes](../../AGENTS.md#guard-outcomes) in the final report.
+- Place Go tests beside the implementation. Pass a fixed clock into domain tests. Use `httptest` and consumer-side stubs for HTTP boundaries. Use synchronization for ordering and cancellation assertions and avoid sleeps as proof of order.
+- Test the observable result and the changed failure. Verify HTTP status, content type, headers and body as applicable. Verify durable state after duplicates, retries and denied access. For PostgreSQL behavior use the real adapter. Exercise affected Compose services on an isolated project.
+- Run relevant tests during implementation. For Go, use `testing`, run `go test -race ./...`, `go vet ./...`, `golangci-lint run` with default settings and check formatting with `gofmt`. Validate Compose when present. Record what ran and what it proves.
+- Follow the [PR coverage methodology](../skills/pr-description/SKILL.md#test-coverage) for percentages. Coverage measurements complement direct verification of changed behavior.
+
+## Business invariant verification
+
+Verify the [business invariants](architecture.mdc#business-invariants) for the implemented levels. Inspect assertions and actual outcomes. Report partial evidence and untested failure windows. Use the [public cases](https://github.com/twelvedata/hackathon-backend/tree/main/evals) alongside deterministic local tests. Check fixture dates before comparing live data.
+
+- For daily rules, compare exact alert counts by symbol and date over the last N closed daily candles available for each symbol. Test nested groups, crossing from equality, repeated firings after reset, and independent symbols. Exercise indexed field paths, missing fields and the same current field value throughout a backtest.
+- Test real WebSocket ingestion separately from controlled ticks. Use both paths to check the same rule semantics. In a disposable instance, verify that rules, alert history and evaluation state survive `kill -9`, with no duplicates and a live stream within 30 seconds of relaunch.
+- Check candle boundaries, incremental updates, live warm-up and all six indicators within 0.5% of the API on identical candles. Under load, check that latency stays below one second, memory stays bounded and each tick checks only rules for its symbol.
+- Use a controlled provider to test the shared limit of 610 credits per minute and the wait until the next minute after a 429. Check the latest trading day's prices, fundamentals no older than a day and one alert per matching rule for each new item.
+
+## PostgreSQL integration tests
+
+- For Go store tests, use colocated `*_integration_test.go` files with the integration build tag. Exercise the public store method against a fresh PostgreSQL instance. Apply project bootstrap and migrations and verify readiness with SQL before testing.
+- Use isolated Docker projects or random loopback ports. Connect as the intended application role. Keep fixtures deterministic, commit setup before exercising the API and clean up only test-owned data. Verify returned values, ownership boundaries, errors, fresh installation and upgrades where applicable. A requested integration test fails if the database cannot start.
+
+## API end-to-end tests
+
+- Exercise the running HTTP service and its real storage from the first implemented operation. Include the Rules Worker when implemented. Keep fixture setup, environment installation, dependency lock updates and test execution separate. Running the suite must not update dependencies.
+- When using Compose, discover published addresses with `docker compose port` once per session and use the same project name for startup and tests. Centralize connection settings, timeouts and repeated paths. Keep transport clients separate from reusable business steps.
+- Assert status, media type, contracted headers and response shape. Pass expected error status explicitly. Keep scenario order and expected data visible. Give each test an isolated user ID, verify user isolation, use bounded waits for asynchronous transitions and clean up only test-owned records.
+- Bound connect/read, SQL, whole-scenario and retry deadlines separately. Retry only specifically contracted transient failures at the business-step level. Keep the low-level HTTP client single-attempt so tests expose duplicate requests.
+- Test `POST /eval/ticks` explicitly. Verify missing or invalid authorization returns 401. On a late out-of-order tick, expect 400 and no changes anywhere in the batch. After a successful response, read alerts immediately without polling. Verify event timestamps, inclusive `since` filtering by detection time and oldest-first ordering. Redact secrets from diagnostics.

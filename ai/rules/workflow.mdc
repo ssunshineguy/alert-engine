@@ -1,0 +1,38 @@
+---
+description: Language, task scope, dependency choices and review decisions
+globs: "**"
+alwaysApply: true
+---
+
+# Working conventions
+
+## Language
+
+Write project material in English. This includes the root `README.md`, branch names, commit messages, PR titles and descriptions, code comments, OpenAPI descriptions, and everything written for AI agents (`AGENTS.md`, `CLAUDE.md`, and `ai/**`). Use the user's preferred language in conversation.
+
+## Task scope
+
+Limit the diff to the requested outcome. Refactor existing code only when explicitly requested or approved for this task, including code already touched by the diff. Leave unrelated issues alone. If a necessary refactor exceeds scope, explain the dependency before proceeding. Keep changes local unless the user authorizes publication. Before any external write, show the exact payload, destination and channel and wait for approval.
+
+Keep credentials, tokens, private data and AI session exports out of Git, logs and examples. Do not send transcripts or share links without explicit approval.
+
+For README changes, propose the exact edit and wait for the author's approval unless the request already covers that edit. Add new README content only when explicitly requested.
+
+## Dependencies
+
+Prefer the Go standard library, including `testing` for tests and `log/slog` for logging. Use the following project conventions when the relevant functionality is introduced.
+
+- Use the standard library `uuid` package on Go 1.27 or later.
+- Use `github.com/jackc/pgx/v5` for PostgreSQL and `github.com/pressly/goose/v3` for embedded SQL migrations.
+- Use `github.com/goccy/go-yaml` only if application code needs to read or write YAML. Docker Compose alone requires no Go YAML package.
+- Use Redocly CLI and `github.com/ogen-go/ogen` for OpenAPI linting, bundling and Go server/client generation. Preserve the API contract when selecting generator settings and mapping types.
+- Use `github.com/tidwall/btree` only for an index that needs it.
+
+Keep dependency versions in the owning manifests when introduced. Before adding other third-party dependencies, explain the need and request explicit approval, including direct and transitive additions. This includes runtime, test, build and code generation. A tool suggestion or generated import alone gives no approval.
+
+## Guard outcomes
+
+- Fix every confirmed blocker and recheck. If the required fix is outside scope, explain what remains. A warning acceptance cannot waive a blocker.
+- Fix every warning or obtain explicit acceptance from the human task author. An existing acceptance covers the same risk within the same scope. Record the decision and remaining consequence. Silence does not count as acceptance.
+- Reject a false finding with evidence from code, tests or an approved decision. Preserve its original severity. For each finding, give file/line, consequence, disposition (`open`, `fixed`, `accepted`, or `rejected`), and evidence. Only warnings may be accepted.
+- Report `FAIL` while a blocker or unaccepted warning remains. Use `ACCEPTED` for explicitly accepted residual warnings, `PASS` when all findings are resolved without residual warnings, and `N/A` with a trigger-based reason. Scope and README reviews always apply. Informational findings are advisory.

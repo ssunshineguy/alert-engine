@@ -1,0 +1,33 @@
+---
+description: Frontend API, view boundaries, accessibility and verification
+globs: "frontend/**"
+paths:
+  - "frontend/**"
+alwaysApply: false
+---
+
+# Frontend
+
+Help traders create rules, see active rules and inspect recent alerts with minimal navigation.
+
+## API and state
+
+- Use the Web API OpenAPI contract as the source of truth. Regenerate any browser bindings from it. Keep generated files free of manual edits.
+- Keep network calls, path and query serialization and JSON error handling in the API client module. Views consume feature functions and render their results.
+- Call the real backend for implemented operations. Test doubles belong in tests. Use the same origin for the browser and its API requests.
+- Keep the selected user in one place. Support the public rules API without a login. Keep provider keys and the eval bearer token out of the browser.
+- Keep draft and filter state local to the feature. Discard stale responses after a user, filter or page change. Refresh affected lists after mutations and disable repeated submissions while pending.
+- Filter alerts by detection time. When polling with inclusive `since`, deduplicate by `alert_id` and retain distinct firings of the same rule.
+
+## Views
+
+- Separate page composition, reusable view logic and domain conversion from transport. Share colors, spacing and typography through CSS variables. Use shared date and status formatting.
+- Make symbols, nested conditions and crossing direction easy to inspect before saving. Distinguish event time from detection time and preserve backtest dates. A firing leaves the rule available for future transitions.
+- Present pending, empty and error states. Use visible labels, keyboard-operable controls, visible focus and announcements for important changes. Preserve drafts when saving fails.
+- Render user and API text through safe DOM properties. Keep decimal input as exact text while editing. Use lossless JSON handling to send and read prices and constants as numbers without rounding through JavaScript `Number`.
+- Keep user-facing text and project material in English.
+
+## Verification
+
+- Run applicable frontend checks and API integration tests. On an isolated local stack verify rule creation, active rules, fired alerts, user isolation and confirmed deletion.
+- Include a representative high-precision decimal, zero, nested conditions and repeated firings in relevant tests. Verify that invalid input and failed requests produce actionable feedback and that the browser supports the form.

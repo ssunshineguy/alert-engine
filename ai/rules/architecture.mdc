@@ -1,0 +1,68 @@
+---
+description: Go package boundaries, dependency wiring and runtime I/O
+globs: "**/*.go"
+paths:
+  - "**/*.go"
+alwaysApply: false
+---
+
+# Go package boundaries
+
+This repository starts with engineering guidance. The boundaries below describe the target Web API and Rules Worker. Start with Level 1 daily rules and backtests. Add stream and other capabilities when their levels are in scope.
+
+| Responsibility | Boundary |
+| --- | --- |
+| Entrypoint and wiring | Keep business logic out of `main.go`. Parse configuration, handle signals, assemble adapters and own their lifecycles in the selected command. |
+| Web API | Map the wire contract to domain input and outcomes to typed responses. Keep authentication, admission and request deadlines in middleware. Scope rule management, alerts and backtests to the requested user. |
+| Domain and conditions | Evaluate rules without I/O. Pass time and observations explicitly. Share the condition codec between HTTP and storage without depending on either. Keep each operator and operand in one place. |
+| Rules Worker | Coordinate data access and rule evaluation. Isolate backtest state from live state. Own the symbol index, ordered stream processing and recovery when streaming is added. |
+| Market data | Normalize Twelve Data REST responses and, for streaming, WebSocket messages. Share credit accounting and cache identical data requests across users. |
+| PostgreSQL | Own parameterized SQL, transactions, error classification and row mapping. Define storage interfaces at the consuming boundary. |
+
+Keep shared packages independent of the services using them. Keep generated types at their transport boundary. Prefer `app/<domain>/{controller,service,repository,worker}` where these responsibilities exist. Require reproducible measurements for index or transport experiments.
+
+## Daily data
+
+- Use closed `1day` candles from REST. For each symbol, select the last N trading days by available candle dates. Align API indicators by date and use the close for `price`. Fetch earlier observations as needed for crossings and return only in-window firings with the candle date.
+- Share the engine's 610 credits per minute across all data sources and users. Count each endpoint call. On HTTP 429 wait until the next minute before retrying.
+- For fundamentals, resolve `field` through object keys and zero-based array indices. Use the same current snapshot for every backtest day. A missing path makes its comparison false. Keep daily prices current to the latest trading day and fundamentals at most one day old.
+
+## Tick transport
+
+For stream levels, feed WebSocket ticks and authenticated `POST /eval/ticks` batches into the same Rules Worker path. Evaluate every tick against its symbol's rules. Use event timestamps. For `EVAL:` symbols, skip subscriptions and REST warm-up. The first tick in the next interval closes the previous candle.
+
+Preserve order per symbol. Check the entire batch against the last committed timestamps and earlier ticks in the request. A backward timestamp rejects the batch with 400 and leaves memory and storage unchanged. Return 200 only after processing all ticks and committing the resulting state and alerts. Alerts must then be immediately readable.
+
+For stream indicators, build `1min`, `5min` and `1h` candles from ticks. Seed live symbols from `/time_series` and update indicators incrementally on closed candles. Compare SMA, EMA, RSI, MACD, BBands and ROC with the API on identical candles within 0.5%.
+
+## Go runtime
+
+- Pass the request or job context into I/O. Derive and release operation deadlines. Give long-lived resources an owner and tie their shutdown to cancellation.
+- Bound both concurrency and queues. If a worker claims batches, reserve no more rows than available execution slots. A handler occupies a slot until it exits. When all slots are occupied, wait for capacity before issuing another claim. Bound waits and retries to prevent busy loops.
+- Release resources on every exit path. Check errors affecting the response, persisted state or cleanup. Preserve classification through wrapping with `errors.Is` and `errors.As`.
+
+## Monetary values
+
+Accept JSON numbers for prices and constants as required by the API. Read their token text directly with `json.Decoder.UseNumber` or an equivalent lossless decoder. Preserve exact base-10 prices and monetary thresholds through ingestion, evaluation, storage and serialization. Emit JSON numbers where the contract requires them.
+
+Use exact decimal arithmetic and numeric ordering. Never route amounts through Go `float32` or `float64`, JavaScript `Number` or an equivalent binary floating-point representation, even temporarily. Keep this rule scoped to monetary values.
+
+Test a price of `0.10000000000000001` against a threshold of `0.1`. It must satisfy `>` and retain its final digit on round trip. Check that `10` sorts after `9`.
+
+## PostgreSQL runtime
+
+- Wire explicit pool limits in the application. Qualify tables by the application schema. Use parameterized queries and a shared single-row mapping path. Include pool wait, execution and scanning in the operation budget.
+- Close result sets, check iteration errors and release acquired connections. Use transactions with commit and rollback paths for atomic writes.
+- Scope user-owned lookups and mutations by the request's `user_id`. Use a database constraint to arbitrate competing writes for the same uniqueness key.
+
+## Business invariants
+
+These are targets. Record implementation and observed verification together as each capability ships. Check only the levels affected by the change.
+
+| Guarantee | Implementation target | Verification target |
+| --- | --- | --- |
+| Daily rules and backtests | Evaluate recursively nested `all` and `any` with comparisons between operands on each symbol independently. Backtests leave live alerts and state untouched. | Compare exact symbol/date pairs across instruments with different trading calendars. Repeat the request and check live state. |
+| One alert per firing | Fire on the first true result per rule and symbol. Rearm only after false. For `crosses_above` require previous `left <= right` and current `left > right`. Reverse both comparisons for `crosses_below`. A crossing needs a previous observation. | For `price > 100`, replay `99 → 101 → 102 → 100 → 101` and expect two firings. Test equality on the prior observation and a first tick already above the threshold. |
+| Stream recovery | Commit alert rows and the state needed for the next evaluation together. Restore per-symbol progress, prior operands, condition state and any candle and indicator state. Use event time for `triggered_at` and detection time for `detected_at`. | Kill the process after a firing, restart and verify no duplicate while true, correct rearming, preserved eval order and live stream recovery within 30 seconds. |
+| Stream scale | Index rules by symbol and bound memory. | Measure latency under load against the sub-second target. Check missing, extra and duplicate firings. |
+| News | Track each news item independently for each matching rule and symbol. | Fetch the same item twice and then a new item. Expect two alerts. |

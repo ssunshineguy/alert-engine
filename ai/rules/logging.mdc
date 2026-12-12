@@ -1,0 +1,30 @@
+---
+description: Structured request and SQL logging with slog
+globs: "**/*.go"
+paths:
+  - "**/*.go"
+alwaysApply: false
+---
+
+# Logging
+
+- Use standard `log/slog`. Write CLI logs as JSON to stderr. Expose a configurable log level. Keep successful GET response details at DEBUG.
+- Keep request logging outside timeout and admission middleware. Attach the validated `request_id` to the logger once at the HTTP boundary and pass it through the request context. Reuse the context logger downstream.
+- Log HTTP probe starts and successful outcomes for `/health/live` and `/health/ready` at DEBUG. Keep probe failures at INFO.
+- Include elapsed milliseconds in HTTP completion messages and as a numeric `duration_ms` field.
+- Report condition validation in the handlers. Keep domain rules independent of logging.
+- Use direct slog calls with existing values and cheap summaries in handlers. Keep level checks and expensive log preparation at shared logging boundaries.
+
+## Sensitive data
+
+- Log explicitly selected attributes. When a sensitive field name is useful, retain only the key and replace the value with `[redacted]`.
+- Keep credentials, tokens, authorization and cookie values, DSNs, user IDs, external IDs and provider URLs out of log values at every level. This applies to messages, structured fields, nested data and error strings.
+- Apply the HTTP header allowlist before logging. Keep raw URLs, query strings, bodies, whole request or response objects and untrusted free-form text out of logs. Treat `X-Request-ID` as an opaque correlation ID and validate its bounded format before logging it.
+- Log a safe error classification and selected metadata when an error can contain sensitive values. Inspect wrapped errors and structured objects before passing them to the logger.
+
+## PostgreSQL
+
+- Use a shared instrumentation path for single-row queries once the adapter exists. Give each SQL statement a static snake_case name, such as `select_client`, and carry it as `query_name` in both records. Reuse the request logger for correlation.
+- Emit `Start SQL <query_name>` with `argument_count`. Emit `End SQL <query_name> duration <n> ms` with numeric `duration_ms` and `outcome` set to `ok`, `no_rows`, or `error`. The duration covers waiting for a pool connection and scanning the result.
+- Keep business SQL at INFO. For the readiness `SELECT 1` (`check_connection`), log the start and successful result at DEBUG. Keep failures at INFO.
+- For `ok` and `no_rows`, include `row_count`. For `ok`, include only explicitly selected safe result fields and redact sensitive fields. For `error`, use `sqlstate` when available, otherwise `error_type`. Keep SQL text, argument values, full rows, connection strings and raw driver errors out of the logs.

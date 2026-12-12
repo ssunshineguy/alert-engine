@@ -1,0 +1,13 @@
+.env
+.env.*
+!.env.example
+ai-transcripts/
+ai-transcripts*.zip
+.local/
+
+# Local output generated from ai/ by make ai-setup.
+/.claude/rules/
+/.claude/agents/
+/.claude/skills/
+/.agents/skills/
+/.codex/agents/
