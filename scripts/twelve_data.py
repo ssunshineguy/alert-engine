@@ -12,6 +12,38 @@ CATALOGS = {
 }
 
 
+SQL_HEADER = r"""-- On an empty migrated database, before starting writers:
+-- python3 scripts/twelve_data.py
+-- docker compose exec -T postgres psql -X -U migrator -d alert_engine < .local/seed.sql
+\set ON_ERROR_STOP on
+\encoding UTF8
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+SET LOCAL statement_timeout = '2min';
+SET LOCAL transaction_timeout = '5min';
+LOCK TABLE alert_engine.t_instrument, alert_engine.t_metric IN SHARE ROW EXCLUSIVE MODE;
+DO $$
+BEGIN
+    IF EXISTS (SELECT FROM alert_engine.t_instrument)
+       OR EXISTS (SELECT FROM alert_engine.t_metric) THEN
+        RAISE EXCEPTION 'Catalog seed requires empty instrument and metric tables';
+    END IF;
+END
+$$;
+
+INSERT INTO alert_engine.t_metric (code, name) VALUES
+    ('price', 'Price'), ('open', 'Open'), ('high', 'High'),
+    ('low', 'Low'), ('close', 'Close'), ('volume', 'Volume');
+
+"""
+
+SQL_FOOTER = """
+SELECT (SELECT count(*) FROM alert_engine.t_instrument) AS instruments,
+       count(*) AS metrics FROM alert_engine.t_metric;
+COMMIT;
+"""
+
+
 def download(endpoint):
     with urlopen('https://api.twelvedata.com/' + endpoint, timeout=180) as response:
         doc = json.load(response)
@@ -64,8 +96,7 @@ def copy_row(out, *fields):
 
 
 def generate(out, fetch):
-    header, footer = Path('db/seed.sql.in').read_text().split('-- CATALOG STREAM')
-    out.write(header)
+    out.write(SQL_HEADER)
     print('COPY alert_engine.t_instrument (symbol, name, type) FROM STDIN;', file=out)
     for row in instruments(fetch):
         copy_row(out, *row)
@@ -74,7 +105,7 @@ def generate(out, fetch):
     for code, item in sorted(fetch('technical_indicators').items()):
         copy_row(out, code, item['full_name'], json.dumps(item['parameters']), json.dumps(item['enable']))
     print(r'\.', file=out)
-    out.write(footer)
+    out.write(SQL_FOOTER)
 
 
 if __name__ == '__main__':
