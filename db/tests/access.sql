@@ -53,8 +53,8 @@ BEGIN
                        WHERE u.login = 'access-owner' AND r.deleted_dt IS NULL);
     INSERT INTO alert_engine.t_user (login) VALUES ('access-owner') RETURNING id INTO STRICT owner_id;
     INSERT INTO alert_engine.t_user (login) VALUES ('access-other') RETURNING id INTO STRICT other_id;
-    INSERT INTO alert_engine.t_rule (user_id, name, symbols, condition)
-    VALUES (owner_id, 'Access rule', ARRAY['AAPL'], '{"left":{"price":{}},"op":"gt","right":{"value":0}}')
+    INSERT INTO alert_engine.t_rule (user_id, name, mode, symbols, condition)
+    VALUES (owner_id, 'Access rule', 'stream', ARRAY['AAPL'], '{"left":{"price":{}},"op":"gt","right":{"value":0}}')
     RETURNING id INTO STRICT rule_id;
     ASSERT EXISTS (SELECT FROM alert_engine.t_rule WHERE id = rule_id AND user_id = owner_id AND deleted_dt IS NULL);
     UPDATE alert_engine.t_rule SET deleted_dt = now() WHERE id = rule_id AND user_id = other_id AND deleted_dt IS NULL;

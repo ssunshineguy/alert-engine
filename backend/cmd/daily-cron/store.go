@@ -104,7 +104,7 @@ func (s store) save(ctx context.Context, symbol string, series []candle) error {
 		tag, err := s.conn.Exec(ctx, `
  WITH incoming AS (
  SELECT * FROM jsonb_to_recordset($2::jsonb) AS b(datetime date,open numeric,high numeric,low numeric,close numeric,volume numeric)
- WHERE EXISTS (SELECT FROM alert_engine.t_rule WHERE deleted_dt IS NULL AND (mode='daily' OR mode IS NULL) AND $1=ANY(symbols))
+ WHERE EXISTS (SELECT FROM alert_engine.t_rule WHERE deleted_dt IS NULL AND mode='daily' AND $1=ANY(symbols))
  AND NOT EXISTS (SELECT FROM alert_engine.t_instrument WHERE symbol=$1 AND NOT is_active)
  ), keep AS (
  SELECT datetime AS date FROM incoming

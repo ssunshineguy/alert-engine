@@ -169,13 +169,6 @@ func (h handler) ListRules(ctx context.Context, p api.ListRulesParams) (api.List
 		entry := &rules[i]
 		entry.RuleID = api.RuleId(r.ID)
 		entry.Name = api.RuleName(r.Name)
-		if r.Mode == "" {
-			mode, err := condition.ResolveMode(r.Condition, "")
-			if err != nil {
-				mode = string(api.RuleModeStream)
-			}
-			r.Mode = mode
-		}
 		entry.Mode = api.NewOptRuleMode(api.RuleMode(r.Mode))
 		entry.Symbols = make(api.Symbols, len(r.Symbols))
 		for j, s := range r.Symbols {

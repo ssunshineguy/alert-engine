@@ -239,35 +239,37 @@ func TestWebAPI(t *testing.T) {
 		}
 	})
 
-	t.Run("legacy modes and independent indicator maps", func(t *testing.T) {
-		sql(`INSERT INTO alert_engine.t_user(login) VALUES ('legacy');
-  INSERT INTO alert_engine.t_rule(user_id,name,symbols,condition)
-  SELECT u.id, x.name, ARRAY['AAPL'], x.condition::jsonb
-  FROM alert_engine.t_user u CROSS JOIN (VALUES
-    ('price','{"left":{"price":{}},"op":"gte","right":{"value":100}}'),
-    ('daily','{"left":{"indicator":{"name":"rsi","interval":"1day"}},"op":"gt","right":{"value":50}}')
-  ) AS x(name,condition) WHERE u.login='legacy';
-  INSERT INTO alert_engine.t_alert(rule_id,symbol,triggered_dt,triggered_extra_ns,detected_dt,price,indicators)
+	t.Run("persist inferred modes and isolate indicator maps", func(t *testing.T) {
+		const path = "/users/inferred/rules"
+		a.request(t, "POST", path, `{"name":"price","symbols":["AAPL"],"condition":{"left":{"price":{}},"op":"gte","right":{"value":100}}}`, 201)
+		a.request(t, "POST", path, `{"name":"rsi","symbols":["AAPL"],"condition":{"left":{"indicator":{"name":"rsi","interval":"1day"}},"op":"gt","right":{"value":50}}}`, 201)
+		if got := sql(`SELECT r.name,r.mode FROM alert_engine.t_rule r JOIN alert_engine.t_user u ON u.id=r.user_id
+  WHERE u.login='inferred' ORDER BY r.name`); got != "price|stream\nrsi|daily" {
+			t.Fatalf("unexpected stored modes: %q", got)
+		}
+		sql(`INSERT INTO alert_engine.t_alert(rule_id,symbol,triggered_dt,triggered_extra_ns,detected_dt,price,indicators)
   SELECT r.id,'AAPL',x.dt,0,x.dt,100,x.values_json::jsonb
   FROM alert_engine.t_rule r JOIN alert_engine.t_user u ON u.id=r.user_id CROSS JOIN (VALUES
     ('2026-12-01 20:00:00Z'::timestamptz, '{"sma":0.10000000000000001}'),
     ('2026-12-02 20:00:00Z'::timestamptz, '{"rsi":55}'),
     ('2026-12-03 20:00:00Z'::timestamptz, NULL)
-  ) AS x(dt,values_json) WHERE u.login='legacy' AND r.name='daily';`)
+  ) AS x(dt,values_json) WHERE u.login='inferred' AND r.name='rsi';`)
 		var rules struct{ Rules []struct{ Name, Mode string } }
-		got := a.request(t, "GET", "/users/legacy/rules", "", 200)
+		got := a.request(t, "GET", path, "", 200)
 		if json.Unmarshal([]byte(got), &rules) != nil || len(rules.Rules) != 2 {
-			t.Fatal("expected both legacy rules")
+			t.Fatal("expected both saved rules")
 		}
+		want := map[string]string{"rsi": "daily", "price": "stream"}
 		for _, rule := range rules.Rules {
-			if rule.Mode != map[string]string{"daily": "daily", "price": "stream"}[rule.Name] {
-				t.Fatalf("unexpected legacy mode %q for %s", rule.Mode, rule.Name)
+			if mode, ok := want[rule.Name]; !ok || rule.Mode != mode {
+				t.Fatalf("unexpected mode %q for %s", rule.Mode, rule.Name)
 			}
+			delete(want, rule.Name)
 		}
 		var history struct {
 			Alerts []struct{ Values map[string]json.RawMessage }
 		}
-		got = a.request(t, "GET", "/users/legacy/alerts?since=2026-12-01T00:00:00Z", "", 200)
+		got = a.request(t, "GET", "/users/inferred/alerts?since=2026-12-01T00:00:00Z", "", 200)
 		if json.Unmarshal([]byte(got), &history) != nil || len(history.Alerts) != 3 {
 			t.Fatal("expected three alerts")
 		}

@@ -77,14 +77,13 @@ func TestDailyRefresh(t *testing.T) {
 	}
 	sql(`INSERT INTO alert_engine.t_user(login) VALUES('daily');
  INSERT INTO alert_engine.t_instrument(symbol,name,type,is_active) VALUES('OFF','disabled','stock',false);
- INSERT INTO alert_engine.t_rule(user_id,name,symbols,condition,deleted_dt)
- SELECT id,'daily',symbols,'{"left":{"price":{}},"op":"gt","right":{"value":1}}',deleted FROM alert_engine.t_user
- CROSS JOIN (VALUES(ARRAY['BTC/USD','EVAL:A','OFF'],NULL::timestamptz),(ARRAY['BTC/USD'],NULL),(ARRAY['DEL'],now())) AS rules(symbols,deleted);
- UPDATE alert_engine.t_rule SET mode='daily',create_dt='2026-12-10 12:00Z',
- condition='{"left":{"price":{}},"op":"gt","right":{"value":0.1}}' WHERE cardinality(symbols)=3;
- INSERT INTO alert_engine.t_rule(user_id,name,symbols,condition,mode)
- SELECT id,'tick only',ARRAY[symbol],'{"left":{"price":{}},"op":"gt","right":{"value":1}}',mode
- FROM alert_engine.t_user CROSS JOIN (VALUES ('STREAM/USD','stream'),('LEGACY/USD',NULL)) v(symbol,mode);
+ INSERT INTO alert_engine.t_rule(user_id,name,symbols,condition,mode,create_dt,deleted_dt)
+ SELECT id,name,symbols,'{"left":{"price":{}},"op":"gt","right":{"value":0.1}}',mode,'2026-12-10 12:00Z',deleted
+ FROM alert_engine.t_user CROSS JOIN (VALUES
+ ('daily',ARRAY['BTC/USD','OFF'],'daily',NULL::timestamptz),
+ ('tick only',ARRAY['BTC/USD','STREAM/USD','EVAL:A'],'stream',NULL),
+ ('deleted',ARRAY['DEL'],'daily','2026-12-11 00:00Z')
+ ) rules(name,symbols,mode,deleted);
  INSERT INTO alert_engine.t_daily_candle(symbol,date,open,high,low,close,indicators)
  VALUES('BTC/USD','2026-09-01',1,1,1,1,'{}'),('BTC/USD','2026-12-10',1,1,1,1,'{"rsi:14":42}');`)
 	var calls atomic.Int32
@@ -199,7 +198,7 @@ func testDailyFiring(t *testing.T, ctx context.Context, conn *pgx.Conn, log *slo
  SELECT id,name,ARRAY['BTC/USD','BTC/USD'],rule::jsonb,mode,'2026-12-09 00:00Z'
  FROM alert_engine.t_user CROSS JOIN (VALUES
  ('cross','daily','{"left":{"price":{}},"op":"crosses_above","right":{"value":0.1}}'),
- ('legacy',NULL,'{"left":{"indicator":{"name":"rsi","interval":"1day","time_period":14}},"op":"lt","right":{"value":40}}'),
+ ('rsi','daily','{"left":{"indicator":{"name":"rsi","interval":"1day","time_period":14}},"op":"lt","right":{"value":40}}'),
  ('disabled','stream','{"left":{"price":{}},"op":"gt","right":{"value":0}}'),
  ('resumed','daily','{"left":{"price":{}},"op":"gt","right":{"value":0.1}}'),
  ('after-close','daily','{"left":{"price":{}},"op":"gt","right":{"value":0}}'),
@@ -217,7 +216,7 @@ func testDailyFiring(t *testing.T, ctx context.Context, conn *pgx.Conn, log *slo
 	cycle()
 	assert(`SELECT count(*)=5 AND bool_and(s.date='2026-12-11' AND s.matched=(r.name<>'never'))
  FROM alert_engine.t_daily_state s JOIN alert_engine.t_rule r ON r.id=s.rule_id`)
-	assert(`SELECT count(*)=6 AND count(*) FILTER(WHERE r.name='legacy' AND a.indicators='{"rsi":32}'::jsonb)=2
+	assert(`SELECT count(*)=6 AND count(*) FILTER(WHERE r.name='rsi' AND a.indicators='{"rsi":32}'::jsonb)=2
  AND count(*) FILTER(WHERE r.name='cross' AND a.price=0.10000000000000001 AND a.indicators='{}')=2
  AND count(*) FILTER(WHERE triggered_dt='2026-12-10 00:00Z')=2
  AND count(*) FILTER(WHERE r.name='resumed' AND triggered_dt='2026-12-12 00:00Z')=1

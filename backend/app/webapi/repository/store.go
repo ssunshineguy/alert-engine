@@ -117,7 +117,7 @@ func (s *Store) CreateRule(ctx context.Context, login string, r webapi.Rule) (st
 // ListRules returns active rules for one login, newest first.
 func (s *Store) ListRules(ctx context.Context, login string) ([]webapi.Rule, error) {
 	return list[webapi.Rule](ctx, s, "list_rules", `
- SELECT r.id::text, r.name, r.symbols, r.condition, COALESCE(r.mode, '')
+ SELECT r.id::text, r.name, r.symbols, r.condition, r.mode
  FROM alert_engine.t_rule r JOIN alert_engine.t_user u ON u.id=r.user_id
  WHERE u.login=$1 AND r.deleted_dt IS NULL
  ORDER BY r.create_dt DESC,r.id DESC`, login)

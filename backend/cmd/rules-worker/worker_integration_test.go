@@ -212,11 +212,11 @@ func TestWorkerStack(t *testing.T) {
 		t.Fatal("expected distinct stream and daily rule IDs")
 	}
 	sql(`INSERT INTO alert_engine.t_user(login) VALUES ('bob'),('carol');
- INSERT INTO alert_engine.t_rule(user_id,name,symbols,condition)
- SELECT id,'precision',ARRAY['EVAL:C'],'{"left":{"price":{}},"op":"gt","right":{"value":0.1}}'
+ INSERT INTO alert_engine.t_rule(user_id,mode,name,symbols,condition)
+ SELECT id,'stream','precision',ARRAY['EVAL:C'],'{"left":{"price":{}},"op":"gt","right":{"value":0.1}}'
  FROM alert_engine.t_user WHERE login='bob';
- INSERT INTO alert_engine.t_rule(user_id,name,symbols,condition)
- SELECT id,'crossing',ARRAY['EVAL:B'],'{"left":{"price":{}},"op":"crosses_above","right":{"value":100}}'
+ INSERT INTO alert_engine.t_rule(user_id,mode,name,symbols,condition)
+ SELECT id,'stream','crossing',ARRAY['EVAL:B'],'{"left":{"price":{}},"op":"crosses_above","right":{"value":100}}'
  FROM alert_engine.t_user WHERE login='carol';`)
 
 	start := time.Date(2026, 1, 1, 0, 0, 0, 123456700, time.UTC)
@@ -285,12 +285,12 @@ func TestWorkerStack(t *testing.T) {
 	api.checkAlerts(t, "alice", since, a1, a4, b1, b2, a6)
 	api.checkAlerts(t, "daily", since)
 	sql(`UPDATE alert_engine.t_rule SET deleted_dt=now() WHERE name='threshold';
- INSERT INTO alert_engine.t_rule(user_id,name,symbols,condition)
- SELECT id,'replacement',ARRAY['EVAL:A'],'{"all":[{"left":{"price":{}},"op":"gte","right":{"value":110}},
+ INSERT INTO alert_engine.t_rule(user_id,mode,name,symbols,condition)
+ SELECT id,'stream','replacement',ARRAY['EVAL:A'],'{"all":[{"left":{"price":{}},"op":"gte","right":{"value":110}},
  {"any":[{"left":{"value":120},"op":"gt","right":{"price":{}}}]}]}'
  FROM alert_engine.t_user WHERE login='bob';
- INSERT INTO alert_engine.t_rule(user_id,name,symbols,condition)
- SELECT id,'new crossing',ARRAY['EVAL:A'],'{"left":{"price":{}},"op":"crosses_below","right":{"value":100}}'
+ INSERT INTO alert_engine.t_rule(user_id,mode,name,symbols,condition)
+ SELECT id,'stream','new crossing',ARRAY['EVAL:A'],'{"left":{"price":{}},"op":"crosses_below","right":{"value":100}}'
  FROM alert_engine.t_user WHERE login='carol';`)
 	a8 := tick("A", "110", 8)
 	send(token, 200, tick("A", "90", 7), a8)
