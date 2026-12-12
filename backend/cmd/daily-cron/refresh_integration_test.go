@@ -21,9 +21,12 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"alert-engine/backend/app/daily"
 	"alert-engine/backend/app/stream/condition"
+	"alert-engine/backend/app/webapi"
+	"alert-engine/backend/app/webapi/repository"
 )
 
 func TestDailyRefresh(t *testing.T) {
@@ -113,7 +116,7 @@ func TestDailyRefresh(t *testing.T) {
 	job := refresh{source: &provider{endpoint: srv.URL, client: srv.Client(), key: "fixture"}, log: slog.New(slog.NewJSONHandler(io.Discard, nil)), ny: newYork(t)}
 	now := time.Date(2026, 12, 12, 0, 5, 0, 0, time.UTC)
 	cycle := func() {
-		if err := job.cycle(ctx, cfg, now); err != nil {
+		if err := job.refreshRules(ctx, cfg, now, false); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -129,7 +132,7 @@ func TestDailyRefresh(t *testing.T) {
 	var ok bool
 	err = conn.QueryRow(ctx, `SELECT count(*)=31 AND min(date)='2026-11-11' AND max(date)='2026-12-11'
  AND bool_and(close=CASE WHEN date='2026-11-11' THEN 0.1 ELSE 0.10000000000000001 END AND volume IS NULL)
- AND bool_or(date='2026-12-10' AND indicators='{"rsi:14":42}'::jsonb) FROM alert_engine.t_daily_candle`).Scan(&ok)
+ AND bool_or(date='2026-12-10' AND indicators='{}'::jsonb) FROM alert_engine.t_daily_candle`).Scan(&ok)
 	if err != nil || !ok || calls.Load() != 1 {
 		t.Fatalf("invalid refresh: %v calls=%d", err, calls.Load())
 	}
@@ -172,7 +175,7 @@ func TestDailyRefresh(t *testing.T) {
 	defer limited.Close()
 	job.source.endpoint = limited.URL
 	for _, want := range []int32{2, 3} {
-		if err := job.cycle(ctx, cfg, now); !errors.Is(err, errLimit) || attempts.Load() != want {
+		if err := job.refreshRules(ctx, cfg, now, false); !errors.Is(err, errLimit) || attempts.Load() != want {
 			t.Fatalf("rate limit: %v, attempts %d", err, attempts.Load())
 		}
 		if err := conn.QueryRow(ctx, "SELECT used=610 FROM alert_engine.t_market_budget WHERE id=1").Scan(&ok); err != nil || !ok {
@@ -180,7 +183,7 @@ func TestDailyRefresh(t *testing.T) {
 		}
 		// Freeze the exhausted budget across a real minute boundary during the retry.
 		sql("UPDATE alert_engine.t_market_budget SET minute_dt=date_trunc('minute',clock_timestamp())+make_interval(mins=>1)")
-		if err := job.cycle(ctx, cfg, now); !errors.Is(err, errLimit) || attempts.Load() != want {
+		if err := job.refreshRules(ctx, cfg, now, false); !errors.Is(err, errLimit) || attempts.Load() != want {
 			t.Fatalf("provider retried before credit reset: %v, attempts %d", err, attempts.Load())
 		}
 		sql("DELETE FROM alert_engine.t_market_budget")
@@ -195,6 +198,8 @@ func TestDailyRefresh(t *testing.T) {
 	if calls.Load() != 1 {
 		t.Fatal("fetched deleted rules")
 	}
+	testWake(t, ctx, job, cfg, conn)
+
 }
 
 func testDailyFiring(t *testing.T, ctx context.Context, conn *pgx.Conn, log *slog.Logger, cycle func()) {
@@ -207,7 +212,7 @@ func testDailyFiring(t *testing.T, ctx context.Context, conn *pgx.Conn, log *slo
 		}
 	}
 	assert(`SELECT count(*)=1 AND bool_and(symbol='BTC/USD' AND price=0.10000000000000001
- AND triggered_dt='2026-12-11 00:00Z') FROM alert_engine.t_alert`)
+ AND triggered_dt='2026-12-10 00:00Z') FROM alert_engine.t_alert`)
 	assert(`SELECT count(*)=1 AND bool_and(date='2026-12-11' AND matched) FROM alert_engine.t_daily_state`)
 	_, err := conn.Exec(ctx, `
  UPDATE alert_engine.t_daily_candle SET
@@ -233,13 +238,13 @@ func testDailyFiring(t *testing.T, ctx context.Context, conn *pgx.Conn, log *slo
 	}
 	cycle()
 	cycle()
-	assert(`SELECT count(*)=5 AND bool_and(s.date='2026-12-11' AND s.matched=(r.name<>'never'))
+	assert(`SELECT count(*)=6 AND bool_and(s.date='2026-12-11' AND s.matched=(r.name<>'never'))
  FROM alert_engine.t_daily_state s JOIN alert_engine.t_rule r ON r.id=s.rule_id`)
-	assert(`SELECT count(*)=6 AND count(*) FILTER(WHERE r.name='rsi' AND a.indicators='{"rsi":32}'::jsonb)=2
+	assert(`SELECT count(*)=7 AND count(*) FILTER(WHERE r.name='rsi' AND a.indicators='{"rsi":32}'::jsonb)=2
  AND count(*) FILTER(WHERE r.name='cross' AND a.price=0.10000000000000001 AND a.indicators='{}')=2
  AND count(*) FILTER(WHERE triggered_dt='2026-12-10 00:00Z')=2
  AND count(*) FILTER(WHERE r.name='resumed' AND triggered_dt='2026-12-12 00:00Z')=1
- AND count(*) FILTER(WHERE triggered_dt='2026-12-12 00:00Z')=3
+ AND count(*) FILTER(WHERE triggered_dt='2026-12-12 00:00Z')=4
  FROM alert_engine.t_alert a JOIN alert_engine.t_rule r ON r.id=a.rule_id`)
 	db := store{conn, log}
 	r := dailyRule{last: "2026-12-11"}
@@ -259,5 +264,65 @@ func testDailyFiring(t *testing.T, ctx context.Context, conn *pgx.Conn, log *slo
 		t.Fatal(err)
 	}
 	assert(`SELECT bool_and(date='2026-12-11') FROM alert_engine.t_daily_state`)
-	assert(`SELECT count(*)=6 FROM alert_engine.t_alert`)
+	assert(`SELECT count(*)=7 FROM alert_engine.t_alert`)
+}
+
+func testWake(t *testing.T, parent context.Context, job refresh, cfg *pgx.ConnConfig, conn *pgx.Conn) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
+	defer cancel()
+	pc, err := pgxpool.ParseConfig("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pc.ConnConfig = cfg.Copy()
+	pc.MaxConns = 1
+	pool, err := pgxpool.NewWithConfig(ctx, pc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	wake := make(chan struct{}, 1)
+	stopped := make(chan error, 1)
+	go func() { stopped <- job.listen(ctx, cfg, wake) }()
+	wait := func() {
+		t.Helper()
+		select {
+		case <-wake:
+		case err := <-stopped:
+			t.Fatalf("listener stopped: %v", err)
+		case <-ctx.Done():
+			t.Fatal("missing rule notification")
+		}
+	}
+	wait()
+	if _, err := conn.Exec(ctx, `INSERT INTO alert_engine.t_daily_candle(symbol,date,open,high,low,close)
+ SELECT 'NEW/USD',(now() AT TIME ZONE 'UTC')::date-n,1,2,1,CASE WHEN n=1 THEN 2 ELSE 1 END
+ FROM generate_series(1,31) AS n`); err != nil {
+		t.Fatal(err)
+	}
+	api := repository.New(pool)
+	id, err := api.CreateRule(ctx, "daily", webapi.Rule{Name: "instant", Mode: "daily", Symbols: []string{"NEW/USD"},
+		Condition: []byte(`{"left":{"price":{}},"op":"crosses_above","right":{"value":1}}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wait()
+	for _, initial := range []bool{true, true, false} {
+		if err := job.refreshRules(ctx, cfg, time.Now(), initial); err != nil {
+			t.Fatal(err)
+		}
+		var ok bool
+		if err := conn.QueryRow(ctx, `SELECT count(*)=1 AND bool_and(a.triggered_dt=(s.date+1)::timestamp AT TIME ZONE 'UTC'
+ AND a.triggered_dt<=r.create_dt AND a.detected_dt>=r.create_dt AND a.price=2 AND s.matched)
+ FROM alert_engine.t_rule r JOIN alert_engine.t_alert a ON a.rule_id=r.id
+ JOIN alert_engine.t_daily_state s ON s.rule_id=r.id AND s.symbol=a.symbol
+ WHERE r.id=$1::text::uuid`, id).Scan(&ok); err != nil || !ok {
+			t.Fatalf("expected one initial firing: %v", err)
+		}
+	}
+	cancel()
+	if err := <-stopped; !errors.Is(err, context.Canceled) {
+		t.Fatalf("listener cancellation: %v", err)
+	}
 }

@@ -69,3 +69,24 @@ func TestDailyActivation(t *testing.T) {
 		}
 	}
 }
+
+func TestSundayForexActivation(t *testing.T) {
+	dates := []string{"2026-12-10", "2026-12-11", "2026-12-14"}
+	sunday := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
+	previous, err := initialBoundary(dates, currencyDate(sunday))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		cutoff, end string
+		days        int
+	}{
+		{"2026-12-12", "2026-12-11", 1},
+		{"2026-12-14", "2026-12-14", 2},
+	} {
+		end, days, err := window(dates, previous, tc.cutoff)
+		if err != nil || end != tc.end || days != tc.days {
+			t.Fatalf("activation: %s %d %v", end, days, err)
+		}
+	}
+}

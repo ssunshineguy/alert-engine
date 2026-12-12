@@ -24,8 +24,7 @@ BEGIN
         FOREACH app_table IN ARRAY ARRAY[
             'alert_engine.t_user', 'alert_engine.t_instrument', 'alert_engine.t_metric',
             'alert_engine.t_rule', 'alert_engine.t_daily_candle', 'alert_engine.t_access_test',
-            'alert_engine.t_alert', 'alert_engine.t_daily_state', 'alert_engine.t_market_budget',
-            'alert_engine.t_daily_series'
+            'alert_engine.t_alert', 'alert_engine.t_daily_state', 'alert_engine.t_market_budget'
         ] LOOP
             FOREACH action IN ARRAY ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE'] LOOP
                 ASSERT has_table_privilege(service, app_table, action),

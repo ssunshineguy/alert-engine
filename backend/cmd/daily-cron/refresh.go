@@ -40,7 +40,7 @@ type refresh struct {
 	pending  map[string]retry
 }
 
-func (j *refresh) cycle(ctx context.Context, cfg *pgx.ConnConfig, now time.Time) (result error) {
+func (j *refresh) refreshRules(ctx context.Context, cfg *pgx.ConnConfig, now time.Time, initialOnly bool) (result error) {
 	ctx = daily.WithLogger(ctx, j.log)
 	start, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
@@ -60,10 +60,12 @@ func (j *refresh) cycle(ctx context.Context, cfg *pgx.ConnConfig, now time.Time)
 	if err != nil || !locked {
 		return err
 	}
-	if err := db.cleanup(ctx); err != nil {
-		return err
+	if !initialOnly {
+		if err := db.cleanup(ctx); err != nil {
+			return err
+		}
 	}
-	rules, err := db.dailyRules(ctx)
+	rules, err := db.dailyRules(ctx, initialOnly)
 	if err != nil {
 		return err
 	}
@@ -81,7 +83,10 @@ func (j *refresh) cycle(ctx context.Context, cfg *pgx.ConnConfig, now time.Time)
 			break
 		}
 	}
-	next := make(map[string]retry)
+	next := j.pending
+	if !initialOnly || next == nil {
+		next = make(map[string]retry)
+	}
 	for _, i := range items {
 		if r, ok := j.pending[i.symbol]; ok && now.Before(r.after) {
 			next[i.symbol] = r
@@ -109,6 +114,10 @@ func (j *refresh) cycle(ctx context.Context, cfg *pgx.ConnConfig, now time.Time)
 			updated++
 		}
 		for _, r := range rules[i.symbol] {
+			// A failed refresh cannot establish the latest available close.
+			if r.last == "" && !fresh && (len(i.dates) == 0 || i.dates[len(i.dates)-1] < date) {
+				continue
+			}
 			if err := j.evaluate(ctx, db, i, r, date); err != nil {
 				if errors.Is(err, errLimit) || conn.IsClosed() || ctx.Err() != nil {
 					return err

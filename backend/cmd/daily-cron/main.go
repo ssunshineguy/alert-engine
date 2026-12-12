@@ -44,14 +44,6 @@ func run(ctx context.Context) int {
 	client := &http.Client{Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	defer client.CloseIdleConnections()
 	job := &refresh{source: &provider{client: client, key: strings.TrimSpace(string(key)), endpoint: "https://api.twelvedata.com"}, ny: ny, log: log}
-	for ctx.Err() == nil {
-		if err := job.cycle(ctx, cfg, time.Now()); err != nil && ctx.Err() == nil {
-			log.Error("daily refresh failed", "error_type", classify(err))
-		}
-		select {
-		case <-ctx.Done():
-		case <-time.After(time.Until(nextMinute(time.Now()))):
-		}
-	}
+	job.serve(ctx, cfg)
 	return 0
 }

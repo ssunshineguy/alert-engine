@@ -88,13 +88,37 @@ func window(dates []string, previous, cutoff string) (string, int, error) {
 	return first.AddDate(0, 0, days).Format(time.DateOnly), days, nil
 }
 
+// Start with the latest available close at activation, including Friday
+// when a currency pair has no weekend candles.
+func initialBoundary(dates []string, closed string) (string, error) {
+	if n, found := slices.BinarySearch(dates, closed); !found && n > 0 {
+		closed = dates[n-1]
+	}
+	day, err := time.Parse(time.DateOnly, closed)
+	if err != nil {
+		return "", err
+	}
+	return day.AddDate(0, 0, -1).Format(time.DateOnly), nil
+}
+
 func (j *refresh) evaluate(ctx context.Context, db store, i instrument, r dailyRule, cutoff string) error {
 	previous := j.after(r, i.currency())
+	if r.last == "" {
+		var err error
+		previous, err = initialBoundary(i.dates, previous)
+		if err != nil {
+			return err
+		}
+	}
 	end, days, err := window(i.dates, previous, cutoff)
 	if err != nil || days == 0 {
 		return err
 	}
-	series, err := daily.Load(ctx, db.conn, i.symbol, end, days+1, r.rule, j.source.key)
+	size := days
+	if r.last != "" || r.rule.NeedsPrevious() {
+		size++
+	}
+	series, err := daily.Load(ctx, db.conn, i.symbol, end, size, r.rule, j.source.key)
 	if err != nil {
 		return err
 	}
@@ -116,7 +140,7 @@ func (j *refresh) evaluate(ctx context.Context, db store, i instrument, r dailyR
 			return err
 		}
 		price, ok := f.Values["price"]
-		if !ok || !at.After(r.created) {
+		if !ok {
 			return errPayload
 		}
 		indicators := make(map[string]json.Number)
@@ -130,16 +154,16 @@ func (j *refresh) evaluate(ctx context.Context, db store, i instrument, r dailyR
 	return db.commitDaily(ctx, i.symbol, r, series[len(series)-1].Date, matched, alerts)
 }
 
-func (s store) dailyRules(ctx context.Context) (map[string][]dailyRule, error) {
+func (s store) dailyRules(ctx context.Context, initialOnly bool) (map[string][]dailyRule, error) {
 	result := make(map[string][]dailyRule)
-	err := s.query(ctx, "load_daily_rules", 0, func(ctx context.Context) (int64, error) {
+	err := s.query(ctx, "load_daily_rules", 1, func(ctx context.Context) (int64, error) {
 		rows, err := s.conn.Query(ctx, `
  SELECT r.id::text, r.create_dt, r.condition, x.symbol,
         coalesce(to_char(s.date, 'YYYY-MM-DD'),''), coalesce(s.matched,false)
  FROM alert_engine.t_rule r
  CROSS JOIN LATERAL (SELECT DISTINCT unnest(r.symbols) AS symbol) x
  LEFT JOIN alert_engine.t_daily_state s ON s.rule_id=r.id AND s.symbol=x.symbol
- WHERE r.deleted_dt IS NULL AND r.mode='daily' AND x.symbol NOT LIKE 'EVAL:%'`)
+ WHERE r.deleted_dt IS NULL AND r.mode='daily' AND x.symbol NOT LIKE 'EVAL:%' AND (NOT $1::boolean OR s.rule_id IS NULL)`, initialOnly)
 		if err != nil {
 			return 0, err
 		}

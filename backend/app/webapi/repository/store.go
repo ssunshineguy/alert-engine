@@ -108,9 +108,11 @@ func (s *Store) CreateRule(ctx context.Context, login string, r webapi.Rule) (st
    INSERT INTO alert_engine.t_user (login) VALUES ($1)
    ON CONFLICT (login) DO UPDATE SET login=EXCLUDED.login
    RETURNING id
- )
+ ), created AS (
  INSERT INTO alert_engine.t_rule (user_id,name,symbols,condition,mode)
- SELECT id,$2,$3,$4,$5 FROM owner RETURNING id::text`, &id, login, r.Name, r.Symbols, r.Condition, r.Mode)
+ SELECT id,$2,$3,$4,$5 FROM owner RETURNING id, CASE WHEN mode='daily' THEN pg_notify('daily_rule_created','') END
+ )
+ SELECT id::text FROM created`, &id, login, r.Name, r.Symbols, r.Condition, r.Mode)
 	return id, err
 }
 

@@ -84,42 +84,30 @@ func (m market) load(ctx context.Context, conn Database, symbol, cutoff string, 
 			}
 			d.Obs.Indicators[k] = v
 		}
+		if values != nil {
+			if err := saveIndicator(ctx, conn, symbol, k, values); err != nil {
+				return nil, err
+			}
+		}
 	}
 	return series, nil
 }
 
 func (m market) series(ctx context.Context, conn Database, symbol, cutoff string, size int, ind condition.Indicator) (observations, error) {
-	key := ind.Key()
-	if key == "" {
-		key = ":close"
-	}
-	if len(key) > 1500 {
+	if len(ind.Key()) > 1500 {
 		return nil, ErrUnsupported
-	}
-	data, err := cached(ctx, conn, symbol, key, cutoff, size)
-	if err != nil {
-		return nil, ErrUnavailable
-	}
-	if len(data) > 0 {
-		return data, nil
 	}
 	if m.key == "" {
 		return nil, ErrUnavailable
 	}
-	if err = Reserve(ctx, conn); err != nil {
+	if err := Reserve(ctx, conn); err != nil {
 		return nil, err
 	}
-	data, err = m.fetch(ctx, symbol, cutoff, size, ind)
+	data, err := m.fetch(ctx, symbol, cutoff, size, ind)
 	if errors.Is(err, ErrLimit) {
 		return nil, errors.Join(err, Block(ctx, conn))
 	}
-	if err != nil {
-		return nil, err
-	}
-	if err = cache(ctx, conn, symbol, key, cutoff, size, data); err != nil {
-		return nil, ErrUnavailable
-	}
-	return data, nil
+	return data, err
 }
 
 func (m market) fetch(ctx context.Context, symbol, cutoff string, size int, ind condition.Indicator) (result observations, resultErr error) {

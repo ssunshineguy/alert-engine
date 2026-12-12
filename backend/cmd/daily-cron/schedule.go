@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"alert-engine/backend/app/daily"
 )
 
@@ -126,4 +128,74 @@ func (p *provider) usClose(ctx context.Context, day time.Time) (time.Time, error
 		return time.Time{}, errPayload
 	}
 	return latest, nil
+}
+
+// A notification is only a wake-up. The database holds all pending work.
+func (j *refresh) serve(ctx context.Context, cfg *pgx.ConnConfig) {
+	wake := make(chan struct{}, 1)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for ctx.Err() == nil {
+			err := j.listen(ctx, cfg, wake)
+			if ctx.Err() != nil {
+				return
+			}
+			j.log.Warn("daily listener disconnected", "error_type", classify(err))
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(5 * time.Second):
+			}
+		}
+	}()
+	next := time.Now()
+	for ctx.Err() == nil {
+		select {
+		case <-ctx.Done():
+			continue
+		case <-wake:
+		case <-time.After(time.Until(next)):
+		}
+		now := time.Now()
+		initialOnly := now.Before(next)
+		if err := j.refreshRules(ctx, cfg, now, initialOnly); err != nil && ctx.Err() == nil {
+			j.log.Error("daily refresh failed", "error_type", classify(err))
+		}
+		if !initialOnly {
+			next = nextMinute(time.Now())
+		}
+	}
+	<-done
+}
+
+func (j *refresh) listen(ctx context.Context, cfg *pgx.ConnConfig, wake chan<- struct{}) (result error) {
+	start, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	conn, err := pgx.ConnectConfig(start, cfg)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		closing, stop := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+		defer stop()
+		result = errors.Join(result, conn.Close(closing))
+	}()
+	db := store{conn, j.log}
+	if err := db.query(start, "listen_daily_rules", 0, func(ctx context.Context) (int64, error) {
+		_, err := conn.Exec(ctx, "LISTEN daily_rule_created")
+		return 0, err
+	}); err != nil {
+		return err
+	}
+	// Also recover rules committed while the listener was disconnected.
+	for {
+		select {
+		case wake <- struct{}{}:
+		default:
+		}
+		if _, err := conn.WaitForNotification(ctx); err != nil {
+			return err
+		}
+	}
 }
