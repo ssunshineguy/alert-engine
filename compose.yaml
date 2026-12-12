@@ -73,6 +73,39 @@ services:
       - no-new-privileges:true
     restart: unless-stopped
 
+  api:
+    build:
+      context: .
+      dockerfile: backend/build/api.Dockerfile
+    environment:
+      API_ADDR: ":8080"
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGDATABASE: alert_engine
+      PGUSER: api
+      PGSSLMODE: disable
+      PGPASSWORD_FILE: /run/secrets/api_password
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    secrets:
+      - api_password
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:${API_HOST_PORT:-18083}:8080"
+    healthcheck:
+      test: ["CMD", "/api", "-healthcheck"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+      start_period: 3s
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 20s
+
 secrets:
   twelve_data_key:
     file: ${TWELVE_DATA_KEY_FILE:-${HOME}/.tokens/twelwedata}

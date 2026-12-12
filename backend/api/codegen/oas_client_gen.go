@@ -93,7 +93,9 @@ type WebAPIInvoker interface {
 	ListAlerts(ctx context.Context, params ListAlertsParams) (ListAlertsRes, error)
 	// ListInstruments invokes listInstruments operation.
 	//
-	// Return active catalog entries. Use the symbol as a value in the rule's symbols array.
+	// Use the symbol as a value in the rule's symbols array. For the editor, use `?q=AA&limit=30` to
+	// search active symbols and names. Exact symbol matches come first, followed by symbol prefixes and
+	// other matches. Without parameters the response includes all active instruments.
 	//
 	// GET /instruments
 	ListInstruments(ctx context.Context, params ListInstrumentsParams) (ListInstrumentsRes, error)
@@ -611,7 +613,9 @@ func (c *Client) sendListAlerts(ctx context.Context, params ListAlertsParams) (r
 
 // ListInstruments invokes listInstruments operation.
 //
-// Return active catalog entries. Use the symbol as a value in the rule's symbols array.
+// Use the symbol as a value in the rule's symbols array. For the editor, use `?q=AA&limit=30` to
+// search active symbols and names. Exact symbol matches come first, followed by symbol prefixes and
+// other matches. Without parameters the response includes all active instruments.
 //
 // GET /instruments
 func (c *Client) ListInstruments(ctx context.Context, params ListInstrumentsParams) (ListInstrumentsRes, error) {
@@ -625,6 +629,43 @@ func (c *Client) sendListInstruments(ctx context.Context, params ListInstruments
 	var pathParts [1]string
 	pathParts[0] = "/instruments"
 	uri.AddPathParts(u, pathParts[:]...)
+
+	q := uri.NewQueryEncoder()
+	{
+		// Encode "q" parameter.
+		cfg := uri.QueryParameterEncodingConfig{
+			Name:    "q",
+			Style:   uri.QueryStyleForm,
+			Explode: true,
+		}
+
+		if err := q.EncodeParam(cfg, func(e uri.Encoder) error {
+			if val, ok := params.Q.Get(); ok {
+				return e.EncodeValue(conv.StringToString(val))
+			}
+			return nil
+		}); err != nil {
+			return res, errors.Wrap(err, "encode query")
+		}
+	}
+	{
+		// Encode "limit" parameter.
+		cfg := uri.QueryParameterEncodingConfig{
+			Name:    "limit",
+			Style:   uri.QueryStyleForm,
+			Explode: true,
+		}
+
+		if err := q.EncodeParam(cfg, func(e uri.Encoder) error {
+			if val, ok := params.Limit.Get(); ok {
+				return e.EncodeValue(conv.IntToString(val))
+			}
+			return nil
+		}); err != nil {
+			return res, errors.Wrap(err, "encode query")
+		}
+	}
+	u.RawQuery = q.Values().Encode()
 
 	r, err := ht.NewRequest(ctx, "GET", u)
 	if err != nil {

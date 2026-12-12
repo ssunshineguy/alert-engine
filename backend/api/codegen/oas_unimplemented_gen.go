@@ -67,7 +67,9 @@ func (UnimplementedHandler) ListAlerts(ctx context.Context, params ListAlertsPar
 
 // ListInstruments implements listInstruments operation.
 //
-// Return active catalog entries. Use the symbol as a value in the rule's symbols array.
+// Use the symbol as a value in the rule's symbols array. For the editor, use `?q=AA&limit=30` to
+// search active symbols and names. Exact symbol matches come first, followed by symbol prefixes and
+// other matches. Without parameters the response includes all active instruments.
 //
 // GET /instruments
 func (UnimplementedHandler) ListInstruments(ctx context.Context, params ListInstrumentsParams) (r ListInstrumentsRes, _ error) {

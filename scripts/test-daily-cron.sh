@@ -5,7 +5,7 @@ set -euo pipefail
 unset MAKEFLAGS MAKEOVERRIDES MFLAGS GNUMAKEFLAGS
 temp=$(mktemp -d)
 export COMPOSE_PROJECT_NAME="daily-cron-test-$(openssl rand -hex 8)"
-export DB_SECRET_DIR="$temp/db" PG_HOST_PORT=0 LOG_LEVEL=info
+export DB_SECRET_DIR="$temp/db" PG_HOST_PORT=0 API_HOST_PORT=0 LOG_LEVEL=info
 export TWELVE_DATA_KEY_FILE="$temp/key" DAILY_CRON_UID="$(id -u)"
 compose=(docker compose -f compose.yaml)
 cleanup() {
@@ -21,6 +21,7 @@ fi
 (umask 077; printf 'fixture' > "$TWELVE_DATA_KEY_FILE")
 make up
 [[ $("${compose[@]}" port postgres 5432) == 127.0.0.1:* ]]
+[[ $("${compose[@]}" port api 8080) == 127.0.0.1:* ]]
 id=$("${compose[@]}" ps -q daily-cron)
 [[ $(docker inspect -f '{{.HostConfig.RestartPolicy.Name}}' "$id") == unless-stopped ]]
 

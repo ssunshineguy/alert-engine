@@ -11,9 +11,15 @@ ai-check:
 COMPOSE := docker compose -f compose.yaml
 export DB_SECRET_DIR ?= $(CURDIR)/.local/db
 
-.PHONY: up db-up db-migrate migrate psql down test-db
+.PHONY: up api-up db-up db-migrate migrate psql down test-db
 
-up: daily-cron
+up: check-daily-key
+	@bash backend/scripts/db-secrets.sh
+	$(COMPOSE) up --detach --build --wait --wait-timeout 90 daily-cron api
+
+api-up:
+	@bash backend/scripts/db-secrets.sh
+	$(COMPOSE) up --detach --build --wait --wait-timeout 90 api
 
 db-up:
 	@bash backend/scripts/db-secrets.sh
@@ -37,9 +43,11 @@ test-db:
 export TWELVE_DATA_KEY_FILE ?= $(HOME)/.tokens/twelwedata
 export DAILY_CRON_UID ?= $(shell id -u)
 
-.PHONY: daily-cron
-daily-cron:
+.PHONY: daily-cron check-daily-key
+check-daily-key:
 	@test -f "$(TWELVE_DATA_KEY_FILE)" && test -r "$(TWELVE_DATA_KEY_FILE)" && test -s "$(TWELVE_DATA_KEY_FILE)" || { echo "Set TWELVE_DATA_KEY_FILE to a readable, non-empty key file" >&2; exit 1; }
+
+daily-cron: check-daily-key
 	@bash backend/scripts/db-secrets.sh
 	$(COMPOSE) up --detach --build --wait --wait-timeout 60 daily-cron
 
@@ -63,3 +71,7 @@ api-docs: api-bundle
 	mkdir -p .local/api-docs
 	cp $(OPENAPI_BUNDLE) .local/api-docs/openapi.yaml
 	redocly build-docs --config $(REDOCLY_CONFIG) --inlineBundle --output .local/api-docs/index.html $(OPENAPI_BUNDLE)
+
+.PHONY: test-api
+test-api:
+	go test -mod=readonly -tags=integration -count=1 -timeout=5m -v ./backend/cmd/api

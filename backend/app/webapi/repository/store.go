@@ -1,0 +1,153 @@
+// Package repository persists rule management data in PostgreSQL.
+package repository
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"time"
+	"uuid"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"alert-engine/backend/app/webapi"
+)
+
+// Store reuses the bounded connection pool owned by the API command.
+type Store struct{ pool *pgxpool.Pool }
+
+// New connects the repository to an existing application pool.
+func New(pool *pgxpool.Pool) *Store { return &Store{pool: pool} }
+
+func (s *Store) run(ctx context.Context, name string, n int, execute func(context.Context) (int64, error)) error {
+	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	log := webapi.Logger(ctx).With("query_name", name)
+	level := slog.LevelInfo
+	if name == "check_connection" {
+		level = slog.LevelDebug
+	}
+	start := time.Now()
+	log.Log(ctx, level, "Start SQL "+name, "argument_count", n)
+	count, err := execute(ctx)
+	ms := time.Since(start).Milliseconds()
+	msg := fmt.Sprintf("End SQL %s duration %d ms", name, ms)
+	if err == nil {
+		outcome := "ok"
+		if count == 0 {
+			outcome = "no_rows"
+		}
+		log.Log(ctx, level, msg, "duration_ms", ms, "outcome", outcome, "row_count", count)
+		return nil
+	}
+	var pg *pgconn.PgError
+	if errors.As(err, &pg) {
+		log.Info(msg, "duration_ms", ms, "outcome", "error", "sqlstate", pg.Code)
+		switch pg.Code {
+		case "22003", "22021", "22P05", "23514", "54000":
+			return errors.Join(webapi.ErrInvalid, err)
+		}
+	} else {
+		log.Info(msg, "duration_ms", ms, "outcome", "error", "error_type", fmt.Sprintf("%T", err))
+	}
+	return errors.Join(webapi.ErrUnavailable, err)
+}
+
+func (s *Store) single(ctx context.Context, name, stmt string, dest any, args ...any) error {
+	return s.run(ctx, name, len(args), func(ctx context.Context) (int64, error) {
+		err := s.pool.QueryRow(ctx, stmt, args...).Scan(dest)
+		return 1, err
+	})
+}
+
+func list[T any](ctx context.Context, s *Store, name, stmt string, args ...any) ([]T, error) {
+	var result []T
+	err := s.run(ctx, name, len(args), func(ctx context.Context) (int64, error) {
+		rows, err := s.pool.Query(ctx, stmt, args...)
+		if err != nil {
+			return 0, err
+		}
+		result, err = pgx.CollectRows(rows, pgx.RowToStructByPos[T])
+		return int64(len(result)), err
+	})
+	return result, err
+}
+
+// Ready checks connectivity without involving business tables.
+func (s *Store) Ready(ctx context.Context) error {
+	var one int
+	return s.single(ctx, "check_connection", "SELECT 1", &one)
+}
+
+// Login leaves an existing user's ID and creation time intact.
+func (s *Store) Login(ctx context.Context, login string) error {
+	return s.run(ctx, "create_user", 1, func(ctx context.Context) (int64, error) {
+		tag, err := s.pool.Exec(ctx, `INSERT INTO alert_engine.t_user (login) VALUES ($1)
+   ON CONFLICT (login) DO NOTHING`, login)
+		return tag.RowsAffected(), err
+	})
+}
+
+// CreateRule resolves a concurrent first login and creates the rule in one statement.
+func (s *Store) CreateRule(ctx context.Context, login string, r webapi.Rule) (string, error) {
+	var id string
+	err := s.single(ctx, "create_rule", `
+ WITH owner AS (
+   INSERT INTO alert_engine.t_user (login) VALUES ($1)
+   ON CONFLICT (login) DO UPDATE SET login=EXCLUDED.login
+   RETURNING id
+ )
+ INSERT INTO alert_engine.t_rule (user_id,name,symbols,condition)
+ SELECT id,$2,$3,$4 FROM owner RETURNING id::text`, &id, login, r.Name, r.Symbols, r.Condition)
+	return id, err
+}
+
+// ListRules returns active rules for one login, newest first.
+func (s *Store) ListRules(ctx context.Context, login string) ([]webapi.Rule, error) {
+	return list[webapi.Rule](ctx, s, "list_rules", `
+ SELECT r.id::text, r.name, r.symbols, r.condition
+ FROM alert_engine.t_rule r JOIN alert_engine.t_user u ON u.id=r.user_id
+ WHERE u.login=$1 AND r.deleted_dt IS NULL
+ ORDER BY r.create_dt DESC,r.id DESC`, login)
+}
+
+// DeleteRule hides missing, previously deleted and foreign rules behind one result.
+func (s *Store) DeleteRule(ctx context.Context, login, id string) (bool, error) {
+	key, err := uuid.Parse(id)
+	if err != nil {
+		return false, nil
+	}
+	var deleted bool
+	err = s.run(ctx, "delete_rule", 2, func(ctx context.Context) (int64, error) {
+		tag, err := s.pool.Exec(ctx, `
+  UPDATE alert_engine.t_rule r SET deleted_dt=clock_timestamp()
+  FROM alert_engine.t_user u WHERE r.user_id=u.id AND u.login=$1
+  AND r.id=$2 AND r.deleted_dt IS NULL`, login, key.String())
+		deleted = tag.RowsAffected() == 1
+		return tag.RowsAffected(), err
+	})
+	return deleted, err
+}
+
+// Instruments matches literal text, including percent signs and underscores.
+func (s *Store) Instruments(ctx context.Context, query string, limit int) ([]webapi.Instrument, error) {
+	if query == "" {
+		return list[webapi.Instrument](ctx, s, "list_instruments", `
+  SELECT symbol,name,type FROM alert_engine.t_instrument WHERE is_active
+  ORDER BY symbol LIMIT nullif($1::integer,0)`, limit)
+	}
+	return list[webapi.Instrument](ctx, s, "search_instruments", `
+ SELECT symbol,name,type FROM alert_engine.t_instrument
+ WHERE is_active AND (strpos(lower(symbol),lower($1))>0 OR strpos(lower(name),lower($1))>0)
+ ORDER BY (lower(symbol)=lower($1)) DESC, starts_with(lower(symbol),lower($1)) DESC, symbol
+ LIMIT $2`, query, limit)
+}
+
+// Metrics returns active parameter definitions from the catalog.
+func (s *Store) Metrics(ctx context.Context) ([]webapi.Metric, error) {
+	return list[webapi.Metric](ctx, s, "list_metrics", `
+ SELECT code,name,parameters FROM alert_engine.t_metric WHERE is_active ORDER BY code`)
+}

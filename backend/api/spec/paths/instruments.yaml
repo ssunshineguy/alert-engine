@@ -1,12 +1,18 @@
 x-ogen-operation-group: WebAPI
 parameters:
   - $ref: ../components/parameters/RequestId.yaml
+  - $ref: ../components/parameters/InstrumentQuery.yaml
+  - $ref: ../components/parameters/InstrumentLimit.yaml
 
 get:
   operationId: listInstruments
   tags: [Catalogs]
   summary: List available instruments
-  description: Return active catalog entries. Use the symbol as a value in the rule's symbols array.
+  description: |
+    Use the symbol as a value in the rule's symbols array. For the editor,
+    use `?q=AA&limit=30` to search active symbols and names. Exact symbol
+    matches come first, followed by symbol prefixes and other matches.
+    Without parameters the response includes all active instruments.
   responses:
     '200':
       description: Instruments available in the rule editor.

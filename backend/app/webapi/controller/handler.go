@@ -1,0 +1,156 @@
+// Package controller adapts the generated OpenAPI operations to rule management.
+package controller
+
+import (
+	"context"
+	"log/slog"
+	"net/http"
+	"strings"
+
+	"github.com/ogen-go/ogen/ogenerrors"
+	"github.com/shopspring/decimal"
+
+	api "alert-engine/backend/api/codegen"
+	"alert-engine/backend/app/webapi"
+)
+
+// Store scopes each user operation to the supplied login.
+type Store interface {
+	Login(context.Context, string) error
+	CreateRule(context.Context, string, webapi.Rule) (string, error)
+	ListRules(context.Context, string) ([]webapi.Rule, error)
+	DeleteRule(context.Context, string, string) (bool, error)
+	Instruments(context.Context, string, int) ([]webapi.Instrument, error)
+	Metrics(context.Context) ([]webapi.Metric, error)
+}
+
+type handler struct {
+	api.UnimplementedHandler
+	store Store
+}
+
+// New mounts the contract router behind admission and request ID handling.
+func New(store Store, logger *slog.Logger) (http.Handler, error) {
+	h := handler{store: store}
+	router, err := api.NewServer(h, h,
+		api.WithErrorHandler(writeHandlerError),
+		api.WithNotFound(func(w http.ResponseWriter, _ *http.Request) { fail(w, 404, "Route not found.") }),
+		api.WithMethodNotAllowed(func(w http.ResponseWriter, _ *http.Request, allowed string) {
+			w.Header().Set("Allow", allowed)
+			fail(w, 405, "Method not allowed.")
+		}),
+	)
+	if err != nil {
+		return nil, err
+	}
+	return requests(router, logger, 32), nil
+}
+
+// HandleEvalBearer denies tick submission until the evaluation worker is connected.
+func (handler) HandleEvalBearer(ctx context.Context, _ api.OperationName, _ api.EvalBearer) (context.Context, error) {
+	return ctx, ogenerrors.ErrSkipServerSecurity
+}
+
+func requestID(ctx context.Context) api.RequestId { return api.RequestId(webapi.RequestID(ctx)) }
+
+// LoginUser returns the public login without exposing the internal database key.
+func (h handler) LoginUser(ctx context.Context, req *api.LoginRequest, _ api.LoginUserParams) (api.LoginUserRes, error) {
+	if strings.TrimSpace(string(req.Login)) == "" {
+		return &api.InvalidLoginHeaders{XRequestID: requestID(ctx), Response: api.ErrorResponse{Error: "login must not be blank."}}, nil
+	}
+	if err := h.store.Login(ctx, string(req.Login)); err != nil {
+		return nil, err
+	}
+	return &api.LoginResultHeaders{XRequestID: requestID(ctx), Response: api.LoginResult{UserID: req.Login}}, nil
+}
+
+// CreateRule accepts a rule without requiring a previous login request.
+func (h handler) CreateRule(ctx context.Context, req *api.RuleCreate, p api.CreateRuleParams) (api.CreateRuleRes, error) {
+	reject := func(reason string) (api.CreateRuleRes, error) {
+		webapi.Logger(ctx).Info("Invalid rule")
+		return &api.InvalidRuleHeaders{XRequestID: requestID(ctx), Response: api.ErrorResponse{Error: reason}}, nil
+	}
+	if strings.TrimSpace(string(req.Name)) == "" {
+		return reject("name must not be blank.")
+	}
+	symbols := make([]string, len(req.Symbols))
+	for i, s := range req.Symbols {
+		if strings.TrimSpace(string(s)) == "" {
+			return reject("symbols must contain nonblank strings.")
+		}
+		symbols[i] = string(s)
+	}
+	if decimalExpansion(&req.Condition) > maxBodyBytes {
+		return reject("The numeric values in condition are too large.")
+	}
+	raw, err := req.Condition.MarshalJSON()
+	if err != nil {
+		return nil, err
+	}
+	id, err := h.store.CreateRule(ctx, string(p.UserID), webapi.Rule{Name: string(req.Name), Symbols: symbols, Condition: raw})
+	if err != nil {
+		return nil, err
+	}
+	return &api.RuleCreatedHeaders{XRequestID: requestID(ctx), Response: api.RuleCreated{RuleID: api.RuleId(id)}}, nil
+}
+
+// Bound the combined expansion of exponent notation before serializing a nested rule.
+func decimalExpansion(c *api.Condition) int64 {
+	var total int64
+	switch c.OneOf.Type {
+	case api.ComparisonConditionSum:
+		cmp := &c.OneOf.Comparison
+		for _, o := range []*api.Operand{&cmp.Left, &cmp.Right} {
+			if o.IsValueOperand() {
+				exp := int64(decimal.Decimal(o.ValueOperand.Value).Exponent())
+				if exp < 0 {
+					exp = -exp
+				}
+				total += exp
+			}
+		}
+	case api.AllConditionConditionSum, api.AnyConditionConditionSum:
+		children := c.OneOf.AllCondition.All
+		if c.OneOf.IsAnyCondition() {
+			children = c.OneOf.AnyCondition.Any
+		}
+		for i := range children {
+			total += decimalExpansion(&children[i])
+		}
+	}
+	return total
+}
+
+// ListRules always returns an array, even for an unknown login.
+func (h handler) ListRules(ctx context.Context, p api.ListRulesParams) (api.ListRulesRes, error) {
+	records, err := h.store.ListRules(ctx, string(p.UserID))
+	if err != nil {
+		return nil, err
+	}
+	rules := make([]api.Rule, len(records))
+	for i, r := range records {
+		entry := &rules[i]
+		entry.RuleID = api.RuleId(r.ID)
+		entry.Name = api.RuleName(r.Name)
+		entry.Symbols = make(api.Symbols, len(r.Symbols))
+		for j, s := range r.Symbols {
+			entry.Symbols[j] = api.Symbol(s)
+		}
+		if err := entry.Condition.UnmarshalJSON(r.Condition); err != nil {
+			return nil, err
+		}
+	}
+	return &api.RuleListHeaders{XRequestID: requestID(ctx), Response: api.RuleList{Rules: rules}}, nil
+}
+
+// DeleteRule returns the same 404 for another user’s rule and a missing rule.
+func (h handler) DeleteRule(ctx context.Context, p api.DeleteRuleParams) (api.DeleteRuleRes, error) {
+	deleted, err := h.store.DeleteRule(ctx, string(p.UserID), string(p.RuleID))
+	if err != nil {
+		return nil, err
+	}
+	if !deleted {
+		return &api.RuleNotFoundHeaders{XRequestID: requestID(ctx), Response: api.ErrorResponse{Error: "Rule not found."}}, nil
+	}
+	return &api.DeleteRuleNoContent{XRequestID: requestID(ctx)}, nil
+}
