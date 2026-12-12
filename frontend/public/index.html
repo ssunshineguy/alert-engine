@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Alert Engine</title>
+  <link rel="stylesheet" href="./styles.css">
+  <script type="module" src="./src/app.mjs"></script>
+</head>
+<body>
+<div id="ae-signin">
+  <aside class="ae-cover">
+    <div class="ae-brand"><span aria-hidden="true">∿</span> Alert Engine</div>
+    <div class="ae-market">
+      <div class="ae-sky" aria-hidden="true">
+        <div class="ae-drop ae-drop-btc"><span class="ae-coin"><b>₿</b><small>BTC</small></span></div>
+        <div class="ae-drop ae-drop-eur"><span class="ae-coin"><b>€</b><small>EUR</small></span></div>
+        <div class="ae-drop ae-drop-aapl"><span class="ae-coin"><b><span aria-hidden="true">●</span></b><small>AAPL</small></span></div>
+        <div class="ae-drop ae-drop-usd"><span class="ae-coin"><b>$</b><small>USD</small></span></div>
+      </div>
+      <button class="ae-motion" type="button" aria-label="Pause market animation" aria-pressed="false"><span aria-hidden="true">Ⅱ</span></button>
+    </div>
+    <div class="ae-story">
+      <div class="ae-kicker"><span></span> DAILY RULES</div>
+      <h2>Watch the close.</h2>
+      <div class="ae-chart">
+        <svg viewBox="0 0 340 145" role="img" aria-label="Candlestick chart with a short threshold marker at the breakout">
+          <defs><pattern id="ae-grid" width="23" height="23" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r=".8" fill="#D8D0E5" opacity=".27"/></pattern></defs>
+          <rect width="340" height="145" fill="url(#ae-grid)"/>
+          <g class="ae-candle" stroke="#E1CFFF"><line x1="8" y1="113" x2="8" y2="130"/><rect x="4.5" y="118" width="7" height="6" rx=".8" fill="#E1CFFF"/></g>
+          <g class="ae-candle" stroke="#E1CFFF"><line x1="22" y1="103" x2="22" y2="126"/><rect x="18.5" y="107" width="7" height="11" rx=".8" fill="#E1CFFF"/></g>
+          <g class="ae-candle" stroke="#DBAAD0"><line x1="36" y1="99" x2="36" y2="115"/><rect x="32.5" y="107" width="7" height="4" rx=".8" fill="#503454"/></g>
+          <g class="ae-candle" stroke="#E1CFFF"><line x1="50" y1="92" x2="50" y2="116"/><rect x="46.5" y="98" width="7" height="13" rx=".8" fill="#E1CFFF"/></g>
+          <g class="ae-candle" stroke="#E1CFFF"><line x1="64" y1="83" x2="64" y2="104"/><rect x="60.5" y="90" width="7" height="8" rx=".8" fill="#E1CFFF"/></g>
+          <g class="ae-candle" stroke="#DBAAD0"><line x1="78" y1="85" x2="78" y2="104"/><rect x="74.5" y="90" width="7" height="6" rx=".8" fill="#503454"/></g>
+          <g class="ae-candle" stroke="#DBAAD0"><line x1="92" y1="92" x2="92" y2="105"/><rect x="88.5" y="96" width="7" height="5" rx=".8" fill="#503454"/></g>
+          <g class="ae-candle" stroke="#E1CFFF"><line x1="106" y1="85" x2="106" y2="106"/><rect x="102.5" y="93" width="7" height="8" rx=".8" fill="#E1CFFF"/></g>
+          <g class="ae-candle" stroke="#E1CFFF"><line x1="120" y1="74" x2="120" y2="99"/><rect x="116.5" y="80" width="7" height="13" rx=".8" fill="#E1CFFF"/></g>
+          <g class="ae-candle" stroke="#E1CFFF"><line x1="134" y1="67" x2="134" y2="88"/><rect x="130.5" y="74" width="7" height="6" rx=".8" fill="#E1CFFF"/></g>
+          <g class="ae-candle" stroke="#DBAAD0"><line x1="148" y1="69" x2="148" y2="85"/><rect x="144.5" y="74" width="7" height="7" rx=".8" fill="#503454"/></g>
+          <g class="ae-candle" stroke="#DBAAD0"><line x1="162" y1="77" x2="162" y2="96"/><rect x="158.5" y="81" width="7" height="10" rx=".8" fill="#503454"/></g>
+          <g class="ae-candle" stroke="#E1CFFF"><line x1="176" y1="77" x2="176" y2="97"/><rect x="172.5" y="85" width="7" height="6" rx=".8" fill="#E1CFFF"/></g>
+          <g class="ae-candle" stroke="#E1CFFF"><line x1="190" y1="73" x2="190" y2="93"/><rect x="186.5" y="79" width="7" height="6" rx=".8" fill="#E1CFFF"/></g>
+          <g class="ae-candle" stroke="#E1CFFF"><line x1="204" y1="64" x2="204" y2="83"/><rect x="200.5" y="71" width="7" height="8" rx=".8" fill="#E1CFFF"/></g>
+          <g class="ae-candle" stroke="#DBAAD0"><line x1="218" y1="66" x2="218" y2="80"/><rect x="214.5" y="71" width="7" height="4" rx=".8" fill="#503454"/></g>
+          <g class="ae-candle" stroke="#E1CFFF"><line x1="232" y1="64" x2="232" y2="81"/><rect x="228.5" y="68" width="7" height="7" rx=".8" fill="#E1CFFF"/></g>
+          <g class="ae-candle" stroke="#DBAAD0"><line x1="246" y1="60" x2="246" y2="80"/><rect x="242.5" y="68" width="7" height="4" rx=".8" fill="#503454"/></g>
+          <g class="ae-candle" stroke="#E1CFFF"><line x1="260" y1="43" x2="260" y2="76"/><rect x="256.5" y="49" width="7" height="23" rx=".8" fill="#E1CFFF"/></g>
+          <g class="ae-candle" stroke="#E1CFFF"><line x1="274" y1="32" x2="274" y2="54"/><rect x="270.5" y="39" width="7" height="10" rx=".8" fill="#E1CFFF"/></g>
+          <g class="ae-candle" stroke="#DBAAD0"><line x1="288" y1="34" x2="288" y2="53"/><rect x="284.5" y="39" width="7" height="8" rx=".8" fill="#503454"/></g>
+          <g class="ae-candle" stroke="#E1CFFF"><line x1="302" y1="39" x2="302" y2="55"/><rect x="298.5" y="43" width="7" height="4" rx=".8" fill="#E1CFFF"/></g>
+          <g class="ae-candle" stroke="#E1CFFF"><line x1="316" y1="21" x2="316" y2="47"/><rect x="312.5" y="29" width="7" height="14" rx=".8" fill="#E1CFFF"/></g>
+          <g class="ae-candle" stroke="#DBAAD0"><line x1="330" y1="23" x2="330" y2="38"/><rect x="326.5" y="29" width="7" height="4" rx=".8" fill="#503454"/></g>
+          <line class="ae-threshold" x1="207" x2="260" y1="56" y2="56" stroke="#FFFFFF" stroke-width="1.7" stroke-linecap="round"/>
+        </svg>
+      </div>
+    </div>
+  </aside>
+  <main class="ae-main">
+    <section class="ae-box">
+      <div class="ae-kicker">ALERT ENGINE</div>
+      <h1>Open a workspace</h1>
+      <p class="ae-lead">Build trading rules, backtest daily candles and review live alerts.</p>
+      <form id="loginForm" autocomplete="off">
+        <label for="login">Login</label>
+        <input id="login" required pattern=".*\S.*" placeholder="e.g. demo-trader" spellcheck="false" autocapitalize="none" aria-describedby="ae-hint">
+        <p id="ae-hint">This browser remembers your case-sensitive login until you switch users. Anyone with this login can view alerts and change rules.</p>
+        <button class="ae-submit">Continue →</button>
+        <button class="direct" name="direct">Use as user ID without login</button>
+        <p class="ae-error" role="alert"></p>
+      </form>
+    </section>
+  </main>
+</div>
+<div id="workspace" hidden>
+  <header class="line spread">
+    <strong class="brand"><span>∿</span> Alert Engine</strong>
+    <div class="line"><code id="user"></code><button id="leave">Switch user</button></div>
+  </header>
+  <main>
+    <div class="line spread">
+      <nav class="line" aria-label="Workspace">
+        <button id="rules">Rules</button>
+        <button id="alerts">Alerts</button>
+      </nav>
+      <button class="primary" id="create">+ New rule</button>
+    </div>
+    <p id="notice" role="status"></p>
+    <div id="view"></div>
+  </main>
+</div>
+</body>
+</html>
