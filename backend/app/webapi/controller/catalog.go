@@ -3,9 +3,11 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 
 	api "alert-engine/backend/api/codegen"
+	"alert-engine/backend/app/stream/condition"
 )
 
 // ListInstruments defaults interactive searches to a bounded result set.
@@ -15,7 +17,7 @@ func (h handler) ListInstruments(ctx context.Context, p api.ListInstrumentsParam
 	if query != "" && !p.Limit.Set {
 		limit = 50
 	}
-	records, err := h.store.Instruments(ctx, query, limit)
+	records, err := h.store.Instruments(ctx, query, limit, string(p.Mode.Value))
 	if err != nil {
 		return nil, err
 	}
@@ -27,18 +29,35 @@ func (h handler) ListInstruments(ctx context.Context, p api.ListInstrumentsParam
 }
 
 // ListMetrics converts provider parameter definitions into editor controls.
-func (h handler) ListMetrics(ctx context.Context, _ api.ListMetricsParams) (api.ListMetricsRes, error) {
+func (h handler) ListMetrics(ctx context.Context, p api.ListMetricsParams) (api.ListMetricsRes, error) {
 	records, err := h.store.Metrics(ctx)
 	if err != nil {
 		return nil, err
 	}
-	items := make([]api.Metric, len(records))
-	for i, r := range records {
+	items := make([]api.Metric, 0, len(records))
+	for _, r := range records {
+		if p.Mode.Value == api.RuleModeStream && r.Code != "price" {
+			continue
+		}
+		if p.Mode.Value == api.RuleModeDaily && condition.IsCandleField(r.Code) {
+			continue
+		}
 		params, err := metricParameters(r.Code, r.Parameters)
 		if err != nil {
 			return nil, err
 		}
-		items[i] = api.Metric{Code: r.Code, Name: r.Name, Parameters: params}
+		if p.Mode.Value == api.RuleModeDaily && r.Code != "price" {
+			interval := params["interval"]
+			if len(interval.Options) > 0 && !slices.Contains(interval.Options, "1day") {
+				continue
+			}
+			interval.Type = api.MetricParameterTypeSelect
+			interval.Options = []string{"1day"}
+			interval.Default = api.NewOptMetricParameterDefault(api.NewStringMetricParameterDefault("1day"))
+			interval.Required = api.NewOptBool(true)
+			params["interval"] = interval
+		}
+		items = append(items, api.Metric{Code: r.Code, Name: r.Name, Parameters: params})
 	}
 	return &api.MetricListHeaders{XRequestID: requestID(ctx), Response: api.MetricList{Metrics: items}}, nil
 }

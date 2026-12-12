@@ -142,17 +142,19 @@ func (s *Store) DeleteRule(ctx context.Context, login, id string) (bool, error) 
 }
 
 // Instruments matches literal text, including percent signs and underscores.
-func (s *Store) Instruments(ctx context.Context, query string, limit int) ([]webapi.Instrument, error) {
+func (s *Store) Instruments(ctx context.Context, query string, limit int, mode string) ([]webapi.Instrument, error) {
+	const active = `
+ SELECT symbol,name,type FROM alert_engine.t_instrument WHERE is_active
+ AND ($1::text = '' OR (octet_length(symbol) <= 1024 AND symbol !~ '[,\r\n]'))
+ AND ($1 <> 'daily' OR NOT starts_with(symbol, 'EVAL:'))`
 	if query == "" {
-		return list[webapi.Instrument](ctx, s, "list_instruments", `
-  SELECT symbol,name,type FROM alert_engine.t_instrument WHERE is_active
-  ORDER BY symbol LIMIT nullif($1::integer,0)`, limit)
+		return list[webapi.Instrument](ctx, s, "list_instruments", active+`
+ ORDER BY symbol LIMIT nullif($2::integer,0)`, mode, limit)
 	}
-	return list[webapi.Instrument](ctx, s, "search_instruments", `
- SELECT symbol,name,type FROM alert_engine.t_instrument
- WHERE is_active AND (strpos(lower(symbol),lower($1))>0 OR strpos(lower(name),lower($1))>0)
- ORDER BY (lower(symbol)=lower($1)) DESC, starts_with(lower(symbol),lower($1)) DESC, symbol
- LIMIT $2`, query, limit)
+	return list[webapi.Instrument](ctx, s, "search_instruments", active+`
+ AND (strpos(lower(symbol),lower($3))>0 OR strpos(lower(name),lower($3))>0)
+ ORDER BY (lower(symbol)=lower($3)) DESC, starts_with(lower(symbol),lower($3)) DESC, symbol
+ LIMIT $2`, mode, limit, query)
 }
 
 // Metrics returns active parameter definitions from the catalog.

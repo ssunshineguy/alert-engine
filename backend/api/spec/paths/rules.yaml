@@ -12,6 +12,12 @@ post:
     registration step. The instrument and metric catalogs are suggestions
     for the editor. A valid symbol or indicator can be used without a catalog entry.
 
+    Set mode to daily for closed candles or stream for realtime ticks.
+    Explicit modes require executable conditions. Both accept price and
+    numbers. Only daily accepts 1day indicators. EVAL: symbols are stream-only.
+    If mode is omitted, the engine infers it and also permits saving
+    intraday indicators, fields and news without live evaluation.
+
     Use `all` for AND, `any` for OR, or a comparison with a left and a
     right operand. Both sides accept constants, prices, indicators and fields.
     The examples cover a daily backtest, multiple symbols, live ticks,
@@ -51,18 +57,15 @@ post:
                 op: crosses_below
                 right: {indicator: {name: sma, interval: 1day, time_period: 20}}
           stream:
-            summary: Live forex price and the last closed RSI
+            summary: Realtime forex price
             value:
-              name: EUR/USD breaks 1.085 with low RSI
+              name: EUR/USD breaks 1.085
+              mode: stream
               symbols: [EUR/USD]
               condition:
-                all:
-                  - left: {price: {}}
-                    op: crosses_above
-                    right: {value: 1.085}
-                  - left: {indicator: {name: rsi, interval: 5min, time_period: 14}}
-                    op: lt
-                    right: {value: 40}
+                left: {price: {}}
+                op: crosses_above
+                right: {value: 1.085}
           evaluation:
             summary: Cross the threshold with the example evaluation batch
             value:
@@ -83,7 +86,7 @@ post:
                 op: gt
                 right: {field: earnings.earnings.0.eps_estimate}
           news:
-            summary: One alert per new article
+            summary: Save a news condition without live evaluation
             value:
               name: Fresh AAPL news
               symbols: [AAPL]

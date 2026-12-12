@@ -885,6 +885,8 @@ func decodeListAlertsParams(args [1]string, argsEscaped bool, r *http.Request) (
 
 // ListInstrumentsParams is parameters of listInstruments operation.
 type ListInstrumentsParams struct {
+	// Limit editor choices to the selected evaluation mode.
+	Mode OptRuleMode `json:",omitempty,omitzero"`
 	// Optional correlation ID. Supply at most one value.
 	XRequestID OptRequestId `json:",omitempty,omitzero"`
 	// Case-insensitive substring of a symbol or instrument name.
@@ -894,6 +896,15 @@ type ListInstrumentsParams struct {
 }
 
 func unpackListInstrumentsParams(packed middleware.Parameters) (params ListInstrumentsParams) {
+	{
+		key := middleware.ParameterKey{
+			Name: "mode",
+			In:   "query",
+		}
+		if v, ok := packed[key]; ok {
+			params.Mode = v.(OptRuleMode)
+		}
+	}
 	{
 		key := middleware.ParameterKey{
 			Name: "X-Request-Id",
@@ -927,6 +938,62 @@ func unpackListInstrumentsParams(packed middleware.Parameters) (params ListInstr
 func decodeListInstrumentsParams(args [0]string, argsEscaped bool, r *http.Request) (params ListInstrumentsParams, _ error) {
 	q := uri.NewQueryDecoder(r.URL.Query())
 	h := uri.NewHeaderDecoder(r.Header)
+	// Decode query: mode.
+	if err := func() error {
+		cfg := uri.QueryParameterDecodingConfig{
+			Name:    "mode",
+			Style:   uri.QueryStyleForm,
+			Explode: true,
+		}
+
+		if err := q.HasParam(cfg); err == nil {
+			if err := q.DecodeParam(cfg, func(d uri.Decoder) error {
+				var paramsDotModeVal RuleMode
+				if err := func() error {
+					val, err := d.DecodeValue()
+					if err != nil {
+						return err
+					}
+
+					c, err := conv.ToString(val)
+					if err != nil {
+						return err
+					}
+
+					paramsDotModeVal = RuleMode(c)
+					return nil
+				}(); err != nil {
+					return err
+				}
+				params.Mode.SetTo(paramsDotModeVal)
+				return nil
+			}); err != nil {
+				return err
+			}
+			if err := func() error {
+				if value, ok := params.Mode.Get(); ok {
+					if err := func() error {
+						if err := value.Validate(); err != nil {
+							return err
+						}
+						return nil
+					}(); err != nil {
+						return err
+					}
+				}
+				return nil
+			}(); err != nil {
+				return err
+			}
+		}
+		return nil
+	}(); err != nil {
+		return params, &ogenerrors.DecodeParamError{
+			Name: "mode",
+			In:   "query",
+			Err:  err,
+		}
+	}
 	// Decode header: X-Request-Id.
 	if err := func() error {
 		cfg := uri.HeaderParameterDecodingConfig{
@@ -1127,11 +1194,22 @@ func decodeListInstrumentsParams(args [0]string, argsEscaped bool, r *http.Reque
 
 // ListMetricsParams is parameters of listMetrics operation.
 type ListMetricsParams struct {
+	// Limit editor choices to the selected evaluation mode.
+	Mode OptRuleMode `json:",omitempty,omitzero"`
 	// Optional correlation ID. Supply at most one value.
 	XRequestID OptRequestId `json:",omitempty,omitzero"`
 }
 
 func unpackListMetricsParams(packed middleware.Parameters) (params ListMetricsParams) {
+	{
+		key := middleware.ParameterKey{
+			Name: "mode",
+			In:   "query",
+		}
+		if v, ok := packed[key]; ok {
+			params.Mode = v.(OptRuleMode)
+		}
+	}
 	{
 		key := middleware.ParameterKey{
 			Name: "X-Request-Id",
@@ -1145,7 +1223,64 @@ func unpackListMetricsParams(packed middleware.Parameters) (params ListMetricsPa
 }
 
 func decodeListMetricsParams(args [0]string, argsEscaped bool, r *http.Request) (params ListMetricsParams, _ error) {
+	q := uri.NewQueryDecoder(r.URL.Query())
 	h := uri.NewHeaderDecoder(r.Header)
+	// Decode query: mode.
+	if err := func() error {
+		cfg := uri.QueryParameterDecodingConfig{
+			Name:    "mode",
+			Style:   uri.QueryStyleForm,
+			Explode: true,
+		}
+
+		if err := q.HasParam(cfg); err == nil {
+			if err := q.DecodeParam(cfg, func(d uri.Decoder) error {
+				var paramsDotModeVal RuleMode
+				if err := func() error {
+					val, err := d.DecodeValue()
+					if err != nil {
+						return err
+					}
+
+					c, err := conv.ToString(val)
+					if err != nil {
+						return err
+					}
+
+					paramsDotModeVal = RuleMode(c)
+					return nil
+				}(); err != nil {
+					return err
+				}
+				params.Mode.SetTo(paramsDotModeVal)
+				return nil
+			}); err != nil {
+				return err
+			}
+			if err := func() error {
+				if value, ok := params.Mode.Get(); ok {
+					if err := func() error {
+						if err := value.Validate(); err != nil {
+							return err
+						}
+						return nil
+					}(); err != nil {
+						return err
+					}
+				}
+				return nil
+			}(); err != nil {
+				return err
+			}
+		}
+		return nil
+	}(); err != nil {
+		return params, &ogenerrors.DecodeParamError{
+			Name: "mode",
+			In:   "query",
+			Err:  err,
+		}
+	}
 	// Decode header: X-Request-Id.
 	if err := func() error {
 		cfg := uri.HeaderParameterDecodingConfig{

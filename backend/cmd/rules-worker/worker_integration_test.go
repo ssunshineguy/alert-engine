@@ -197,8 +197,8 @@ func TestWorkerStack(t *testing.T) {
 	api := workerAPI{ctx: ctx, client: client, token: token, workerURL: address("rules-worker"), webURL: address("api")}
 	frontend := api
 	frontend.webURL = address("frontend")
-	const threshold = `{"name":"threshold","symbols":["EVAL:A","EVAL:B"],"condition":{"left":{"price":{}},"op":"gt","right":{"value":100}}}`
-	const dailyThreshold = `{"name":"daily threshold","mode":"daily","symbols":["EVAL:A"],"condition":{"left":{"price":{}},"op":"gt","right":{"value":100}}}`
+	const threshold = `{"name":"threshold","mode":"stream","symbols":["EVAL:A","EVAL:B"],"condition":{"left":{"price":{}},"op":"gt","right":{"value":100}}}`
+	const dailyThreshold = `{"name":"daily threshold","mode":"daily","symbols":["AAPL"],"condition":{"left":{"price":{}},"op":"gt","right":{"value":100}}}`
 	var created, daily struct {
 		RuleID string `json:"rule_id"`
 	}
@@ -234,7 +234,7 @@ func TestWorkerStack(t *testing.T) {
 	send(rand.Text(), 401, tick("A", "105", 9))
 	api.checkAlerts(t, "alice", since)
 	a1, a4 := tick("A", "101", 1), tick("A", "103", 4)
-	send(token, 200, tick("A", "99", 0), a1, tick("A", "102", 2), tick("A", "98", 3), a4)
+	send(token, 200, testTick{"AAPL", json.Number("101"), start}, tick("A", "99", 0), a1, tick("A", "102", 2), tick("A", "98", 3), a4)
 	original := api.checkAlerts(t, "alice", since, a1, a4)
 	api.checkAlerts(t, "daily", since)
 	proxied := frontend.checkAlerts(t, "alice", since, a1, a4)

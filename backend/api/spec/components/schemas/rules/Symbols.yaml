@@ -1,5 +1,7 @@
 title: Symbols
-description: Evaluate the condition independently for each symbol in the list.
+description: |
+  Evaluate each symbol independently. Use at most 1024 bytes per symbol,
+  without commas or line breaks. EVAL: symbols require stream mode.
 type: array
 minItems: 1
 items:

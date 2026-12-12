@@ -153,6 +153,11 @@ func (s *Server) handleBacktestRuleRequest(args [2]string, argsEscaped bool, w h
 // instrument and metric catalogs are suggestions for the editor. A valid symbol or indicator can be
 // used without a catalog entry.
 //
+// Set mode to daily for closed candles or stream for realtime ticks. Explicit modes require executable
+// conditions. Both accept price and numbers. Only daily accepts 1day indicators. EVAL: symbols are
+// stream-only. If mode is omitted, the engine infers it and also permits saving intraday indicators,
+// fields and news without live evaluation.
+//
 // Use `all` for AND, `any` for OR, or a comparison with a left and a right operand. Both sides accept
 // constants, prices, indicators and fields. The examples cover a daily backtest, multiple symbols,
 // live ticks, earnings data and news.
@@ -497,7 +502,9 @@ func (s *Server) handleListAlertsRequest(args [1]string, argsEscaped bool, w htt
 //
 // Use the symbol as a value in the rule's symbols array. For the editor, use `?q=AA&limit=30` to
 // search active symbols and names. Exact symbol matches come first, followed by symbol prefixes and
-// other matches. Without parameters the response includes all active instruments.
+// other matches. Without parameters the response includes all active instruments. Market symbols can
+// be used in either mode. Daily excludes EVAL: symbols. Both modes exclude malformed market symbols
+// before ranking and limiting.
 //
 // GET /instruments
 func (s *Server) handleListInstrumentsRequest(args [0]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
@@ -539,6 +546,10 @@ func (s *Server) handleListInstrumentsRequest(args [0]string, argsEscaped bool, 
 			Body:             nil,
 			RawBody:          rawBody,
 			Params: middleware.Parameters{
+				{
+					Name: "mode",
+					In:   "query",
+				}: params.Mode,
 				{
 					Name: "X-Request-Id",
 					In:   "header",
@@ -607,7 +618,9 @@ func (s *Server) handleListInstrumentsRequest(args [0]string, argsEscaped bool, 
 //
 // Build the metric picker from active definitions. The price operand takes an empty object. For an
 // indicator, use its code as `indicator.name` and send the values selected by the user alongside it.
-// The same definition can be used with different lookback periods.
+// The same definition can be used with different lookback periods. With mode=stream, only price is
+// available for realtime evaluation. With mode=daily, indicators are limited to the 1day interval.
+// Omit mode to include definitions that can only be saved.
 //
 // GET /metrics
 func (s *Server) handleListMetricsRequest(args [0]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
@@ -649,6 +662,10 @@ func (s *Server) handleListMetricsRequest(args [0]string, argsEscaped bool, w ht
 			Body:             nil,
 			RawBody:          rawBody,
 			Params: middleware.Parameters{
+				{
+					Name: "mode",
+					In:   "query",
+				}: params.Mode,
 				{
 					Name: "X-Request-Id",
 					In:   "header",

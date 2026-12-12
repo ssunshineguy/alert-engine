@@ -59,7 +59,7 @@ function ruleCard(rule, api, view) {
     const heading = element('span', 'line spread');
     heading.append(element('strong', 'rule-title', rule.name), element('span', 'open-rule', 'View rule →'));
     const symbols = element('span', 'line');
-    symbols.append(element('strong', '', rule.mode === 'daily' ? 'Daily' : 'Stream'));
+    symbols.append(element('strong', '', rule.mode === 'daily' ? 'Daily' : 'Realtime'));
     for (const symbol of rule.symbols) symbols.append(element('code', 'chip', symbol));
     card.append(heading, symbols, element('span', 'summary', describe(rule.condition)));
     return card;

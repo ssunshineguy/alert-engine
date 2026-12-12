@@ -39,6 +39,15 @@ func (c *Condition) Indicators() []Indicator {
 
 var identifier = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_]*$`)
 
+// IsCandleField identifies raw time_series fields without a standalone indicator endpoint.
+func IsCandleField(name string) bool {
+	switch name {
+	case "open", "high", "low", "close", "volume":
+		return true
+	}
+	return false
+}
+
 func (p *compiler) parseIndicator(value any) (operand, error) {
 	if p.target == "stream" {
 		return operand{}, ErrUnsupported
@@ -49,6 +58,9 @@ func (p *compiler) parseIndicator(value any) (operand, error) {
 		return operand{}, errors.New("indicator name must be an API identifier starting with a letter")
 	}
 	name = strings.ToLower(name)
+	if IsCandleField(name) {
+		return operand{}, errors.New("raw candle fields are not indicators. Use price for the closing price")
+	}
 	if name == "price" || name == "time_series" {
 		return operand{}, errors.New("use the price operand for prices instead of an indicator")
 	}

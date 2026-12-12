@@ -133,6 +133,27 @@ func TestWebAPI(t *testing.T) {
 		if got := a.request(t, "GET", "/instruments?q=hold", "", 200); !strings.Contains(got, `"symbol":"X"`) {
 			t.Fatal("name search")
 		}
+		sql(`INSERT INTO alert_engine.t_instrument(symbol,name,type) VALUES
+ ('EVAL:A','Test','synthetic'), ('X,B','Test','stock'), ('ZZ','Test','stock');
+ INSERT INTO alert_engine.t_metric(code,name,parameters,is_active) VALUES
+ ('volume','Volume','{}',true), ('intraday','Minutes','{"interval":{"type":"string","range":["1min"]}}',true);`)
+		for _, mode := range []string{"daily", "stream"} {
+			got := a.request(t, "GET", "/instruments?q=test&limit=1&mode="+mode, "", 200)
+			want := "ZZ"
+			if mode == "stream" {
+				want = "EVAL:A"
+			}
+			if !strings.Contains(got, `"symbol":"`+want+`"`) {
+				t.Fatalf("%s instruments: %s", mode, got)
+			}
+		}
+		if got := a.request(t, "GET", "/metrics?mode=stream", "", 200); got != `{"metrics":[{"code":"price","name":"Price","parameters":{}}]}` {
+			t.Fatal(got)
+		}
+		if got := a.request(t, "GET", "/metrics?mode=daily", "", 200); !strings.Contains(got, `"options":["1day"]`) || strings.Contains(got, "1min") || strings.Contains(got, "volume") {
+			t.Fatal(got)
+		}
+		sql("DELETE FROM alert_engine.t_metric WHERE code IN ('intraday','volume');")
 		metrics := a.request(t, "GET", "/metrics", "", 200)
 		for _, part := range []string{`"parameters":{}`, `"type":"integer"`, `"default":9`, `"min":1`, `"options":["close","high"]`, `"interval"`} {
 			if !strings.Contains(metrics, part) {
@@ -173,6 +194,15 @@ func TestWebAPI(t *testing.T) {
 		}
 		const raw = `{"symbols":["AAPL","EUR/USD"],"name":"test","condition":{"all":[{"any":[{"left":{"price":{}},"op":"gte","right":{"value":0.10000000000000001}},{"left":{"indicator":{"name":"rsi","interval":"1day","time_period":14,"series_type":"close"}},"op":"lt","right":{"value":0}}]}]}}`
 		a.request(t, "POST", rules, strings.Replace(raw, "1day", "2min", 1), 400)
+		mixed := strings.Replace(raw, `"price":{}`, `"indicator":{"name":"sma","interval":"5min"}`, 1)
+		for _, prefix := range []string{"", `"mode":"daily",`, `"mode":"stream",`} {
+			if got := a.request(t, "POST", rules, "{"+prefix+mixed[1:], 400); !strings.Contains(got, "mix") {
+				t.Fatal(got)
+			}
+		}
+		if got := a.request(t, "GET", rules, "", 200); got != `{"rules":[]}` {
+			t.Fatal("mixed rule was persisted")
+		}
 		res := a.request(t, "POST", rules, raw, 201)
 		var created struct {
 			ID string `json:"rule_id"`

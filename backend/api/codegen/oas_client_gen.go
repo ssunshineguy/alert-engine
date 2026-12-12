@@ -70,6 +70,11 @@ type WebAPIInvoker interface {
 	// instrument and metric catalogs are suggestions for the editor. A valid symbol or indicator can be
 	// used without a catalog entry.
 	//
+	// Set mode to daily for closed candles or stream for realtime ticks. Explicit modes require executable
+	// conditions. Both accept price and numbers. Only daily accepts 1day indicators. EVAL: symbols are
+	// stream-only. If mode is omitted, the engine infers it and also permits saving intraday indicators,
+	// fields and news without live evaluation.
+	//
 	// Use `all` for AND, `any` for OR, or a comparison with a left and a right operand. Both sides accept
 	// constants, prices, indicators and fields. The examples cover a daily backtest, multiple symbols,
 	// live ticks, earnings data and news.
@@ -96,7 +101,9 @@ type WebAPIInvoker interface {
 	//
 	// Use the symbol as a value in the rule's symbols array. For the editor, use `?q=AA&limit=30` to
 	// search active symbols and names. Exact symbol matches come first, followed by symbol prefixes and
-	// other matches. Without parameters the response includes all active instruments.
+	// other matches. Without parameters the response includes all active instruments. Market symbols can
+	// be used in either mode. Daily excludes EVAL: symbols. Both modes exclude malformed market symbols
+	// before ranking and limiting.
 	//
 	// GET /instruments
 	ListInstruments(ctx context.Context, params ListInstrumentsParams) (ListInstrumentsRes, error)
@@ -104,7 +111,9 @@ type WebAPIInvoker interface {
 	//
 	// Build the metric picker from active definitions. The price operand takes an empty object. For an
 	// indicator, use its code as `indicator.name` and send the values selected by the user alongside it.
-	// The same definition can be used with different lookback periods.
+	// The same definition can be used with different lookback periods. With mode=stream, only price is
+	// available for realtime evaluation. With mode=daily, indicators are limited to the 1day interval.
+	// Omit mode to include definitions that can only be saved.
 	//
 	// GET /metrics
 	ListMetrics(ctx context.Context, params ListMetricsParams) (ListMetricsRes, error)
@@ -306,6 +315,11 @@ func (c *Client) sendBacktestRule(ctx context.Context, params BacktestRuleParams
 // Save one condition for the selected symbols. A login needs no separate registration step. The
 // instrument and metric catalogs are suggestions for the editor. A valid symbol or indicator can be
 // used without a catalog entry.
+//
+// Set mode to daily for closed candles or stream for realtime ticks. Explicit modes require executable
+// conditions. Both accept price and numbers. Only daily accepts 1day indicators. EVAL: symbols are
+// stream-only. If mode is omitted, the engine infers it and also permits saving intraday indicators,
+// fields and news without live evaluation.
 //
 // Use `all` for AND, `any` for OR, or a comparison with a left and a right operand. Both sides accept
 // constants, prices, indicators and fields. The examples cover a daily backtest, multiple symbols,
@@ -617,7 +631,9 @@ func (c *Client) sendListAlerts(ctx context.Context, params ListAlertsParams) (r
 //
 // Use the symbol as a value in the rule's symbols array. For the editor, use `?q=AA&limit=30` to
 // search active symbols and names. Exact symbol matches come first, followed by symbol prefixes and
-// other matches. Without parameters the response includes all active instruments.
+// other matches. Without parameters the response includes all active instruments. Market symbols can
+// be used in either mode. Daily excludes EVAL: symbols. Both modes exclude malformed market symbols
+// before ranking and limiting.
 //
 // GET /instruments
 func (c *Client) ListInstruments(ctx context.Context, params ListInstrumentsParams) (ListInstrumentsRes, error) {
@@ -633,6 +649,23 @@ func (c *Client) sendListInstruments(ctx context.Context, params ListInstruments
 	uri.AddPathParts(u, pathParts[:]...)
 
 	q := uri.NewQueryEncoder()
+	{
+		// Encode "mode" parameter.
+		cfg := uri.QueryParameterEncodingConfig{
+			Name:    "mode",
+			Style:   uri.QueryStyleForm,
+			Explode: true,
+		}
+
+		if err := q.EncodeParam(cfg, func(e uri.Encoder) error {
+			if val, ok := params.Mode.Get(); ok {
+				return e.EncodeValue(conv.StringToString(string(val)))
+			}
+			return nil
+		}); err != nil {
+			return res, errors.Wrap(err, "encode query")
+		}
+	}
 	{
 		// Encode "q" parameter.
 		cfg := uri.QueryParameterEncodingConfig{
@@ -718,7 +751,9 @@ func (c *Client) sendListInstruments(ctx context.Context, params ListInstruments
 //
 // Build the metric picker from active definitions. The price operand takes an empty object. For an
 // indicator, use its code as `indicator.name` and send the values selected by the user alongside it.
-// The same definition can be used with different lookback periods.
+// The same definition can be used with different lookback periods. With mode=stream, only price is
+// available for realtime evaluation. With mode=daily, indicators are limited to the 1day interval.
+// Omit mode to include definitions that can only be saved.
 //
 // GET /metrics
 func (c *Client) ListMetrics(ctx context.Context, params ListMetricsParams) (ListMetricsRes, error) {
@@ -732,6 +767,26 @@ func (c *Client) sendListMetrics(ctx context.Context, params ListMetricsParams) 
 	var pathParts [1]string
 	pathParts[0] = "/metrics"
 	uri.AddPathParts(u, pathParts[:]...)
+
+	q := uri.NewQueryEncoder()
+	{
+		// Encode "mode" parameter.
+		cfg := uri.QueryParameterEncodingConfig{
+			Name:    "mode",
+			Style:   uri.QueryStyleForm,
+			Explode: true,
+		}
+
+		if err := q.EncodeParam(cfg, func(e uri.Encoder) error {
+			if val, ok := params.Mode.Get(); ok {
+				return e.EncodeValue(conv.StringToString(string(val)))
+			}
+			return nil
+		}); err != nil {
+			return res, errors.Wrap(err, "encode query")
+		}
+	}
+	u.RawQuery = q.Values().Encode()
 
 	r, err := ht.NewRequest(ctx, "GET", u)
 	if err != nil {

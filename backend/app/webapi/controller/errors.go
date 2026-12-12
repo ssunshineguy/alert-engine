@@ -53,6 +53,8 @@ func classify(err error) (int, string) {
 		return 400, "Check the length, characters and numeric range of the supplied values."
 	case errors.As(err, &param):
 		switch param.Name {
+		case "mode":
+			return 400, "mode must be stream or daily."
 		case "days":
 			return 400, "days must be an integer from 1 to 4999."
 		case "limit":

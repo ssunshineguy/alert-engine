@@ -25,7 +25,7 @@ type Store interface {
 	Backtest(context.Context, string, string, int) ([]daily.Result, bool, error)
 	ListAlerts(context.Context, string, time.Time) ([]webapi.Alert, error)
 	DeleteRule(context.Context, string, string) (bool, error)
-	Instruments(context.Context, string, int) ([]webapi.Instrument, error)
+	Instruments(context.Context, string, int, string) ([]webapi.Instrument, error)
 	Metrics(context.Context) ([]webapi.Metric, error)
 }
 
@@ -90,6 +90,9 @@ func (h handler) CreateRule(ctx context.Context, req *api.RuleCreate, p api.Crea
 		if strings.TrimSpace(string(s)) == "" {
 			return reject("symbols must contain nonblank strings.")
 		}
+		if len(s) > 1024 || strings.ContainsAny(string(s), ",\r\n") {
+			return reject("Each symbol must be at most 1024 bytes without commas or line breaks.")
+		}
 		symbols[i] = string(s)
 	}
 	if decimalExpansion(&req.Condition) > maxBodyBytes {
@@ -102,6 +105,22 @@ func (h handler) CreateRule(ctx context.Context, req *api.RuleCreate, p api.Crea
 	mode, err := condition.ResolveMode(raw, string(req.Mode.Value))
 	if err != nil {
 		return reject(err.Error())
+	}
+	if mode == "daily" {
+		for _, symbol := range symbols {
+			if strings.HasPrefix(symbol, "EVAL:") {
+				return reject("EVAL: symbols require stream mode. Choose market symbols for daily rules.")
+			}
+		}
+	}
+	if req.Mode.Set {
+		if mode == "stream" {
+			if _, err := condition.Compile(raw); err != nil {
+				return reject("Realtime (stream) rules currently support only prices and numbers.")
+			}
+		} else if _, err := condition.CompileDaily(raw); err != nil {
+			return reject("Daily rules currently support only prices, numbers and 1day indicators.")
+		}
 	}
 	id, err := h.store.CreateRule(ctx, string(p.UserID), webapi.Rule{
 		Name: string(req.Name), Symbols: symbols, Condition: raw, Mode: mode,

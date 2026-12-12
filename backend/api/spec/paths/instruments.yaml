@@ -1,5 +1,6 @@
 x-ogen-operation-group: WebAPI
 parameters:
+  - $ref: ../components/parameters/CatalogMode.yaml
   - $ref: ../components/parameters/RequestId.yaml
   - $ref: ../components/parameters/InstrumentQuery.yaml
   - $ref: ../components/parameters/InstrumentLimit.yaml
@@ -13,6 +14,8 @@ get:
     use `?q=AA&limit=30` to search active symbols and names. Exact symbol
     matches come first, followed by symbol prefixes and other matches.
     Without parameters the response includes all active instruments.
+    Market symbols can be used in either mode. Daily excludes EVAL: symbols.
+    Both modes exclude malformed market symbols before ranking and limiting.
   responses:
     '200':
       description: Instruments available in the rule editor.
