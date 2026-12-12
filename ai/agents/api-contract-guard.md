@@ -17,7 +17,7 @@ Give `file:line`, the mismatch and its client impact, and the smallest fix.
 
 - **blocker** — [prices or constants](../rules/openapi.mdc#schemas) use quoted strings on the wire or lose decimal precision. Trace examples, schemas, parsing, generated types and serialization.
 - **blocker** — a missing or broken reference, generated output without corresponding source or generator changes, or a regeneration mismatch.
-- **blocker** — an implemented operation resolves to a fallback or diverges from the evaluator's paths, security, statuses, headers or JSON shapes. Check user isolation, public access without login, `201` for creation, bearer protection for eval ticks and `{"error":"..."}` for all `400` and `401` responses, including middleware errors. Keep internal failures private.
+- **blocker** — an implemented operation resolves to a fallback or diverges from the evaluator's paths, security, statuses, headers or JSON shapes. Check user isolation, public access without login, `201` for creation, anonymous access to evaluation ticks for both market and `EVAL:` symbols and `{"error":"..."}` for all `400` responses, including middleware errors. Keep internal failures private.
 - **blocker** — a contract change breaks recursive rules, confuses event and detection times, filters `since` incorrectly, or returns timestamps instead of dates in backtests.
 - **blocker** — an invalid eval batch applies partial changes or a successful response precedes completed checks and readable saved alerts.
 - **blocker** — an incompatible change breaks the existing API.

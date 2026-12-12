@@ -14,7 +14,9 @@ properties:
   triggered_at:
     type: string
     format: date-time
-    description: UTC event time of the triggering tick or candle.
+    description: |
+      UTC time of WebSocket receipt, evaluation tick timestamp or daily candle close.
+      The minute reported by the WebSocket provider identifies the candle.
   detected_at:
     type: string
     format: date-time

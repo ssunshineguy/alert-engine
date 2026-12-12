@@ -28,15 +28,14 @@ func (s stub) Process(ctx context.Context, ticks []stream.Tick) error {
 }
 
 const (
-	evalPath  = "/eval/ticks"
-	testToken = "test-only"
-	tick      = `{"symbol":"EVAL:A","price":0.10000000000000001,"timestamp":"2026-12-12T15:00:00.480Z"}`
-	batch     = `{"ticks":[` + tick + `]}`
+	evalPath = "/eval/ticks"
+	tick     = `{"symbol":"EVAL:A","price":0.10000000000000001,"timestamp":"2026-12-12T15:00:00.480Z"}`
+	batch    = `{"ticks":[` + tick + `]}`
 )
 
 func testHandler(t *testing.T, store Store, logs io.Writer) http.Handler {
 	t.Helper()
-	h, err := New(store, testToken, slog.New(slog.NewJSONHandler(logs, nil)))
+	h, err := New(store, slog.New(slog.NewJSONHandler(logs, nil)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,7 +44,6 @@ func testHandler(t *testing.T, store Store, logs io.Writer) http.Handler {
 
 func post(body string) *http.Request {
 	r := httptest.NewRequest(http.MethodPost, evalPath, strings.NewReader(body))
-	r.Header.Set("Authorization", "Bearer "+testToken)
 	r.Header.Set("Content-Type", "application/json")
 	return r
 }
@@ -80,45 +78,54 @@ func TestEvaluation(t *testing.T) {
 			t.Fatal("missing processing deadline")
 		}
 		stream.Logger(ctx).Info("commit")
-		if len(ticks) != 1 || ticks[0].Symbol != "EVAL:A" || ticks[0].Price.String() != "0.10000000000000001" ||
-			ticks[0].Timestamp.Format(time.RFC3339Nano) != "2026-12-12T15:00:00.48Z" {
-			t.Fatal("tick lost precision")
+		if len(ticks) != 2 || ticks[0].Symbol != "EVAL:A" || ticks[1].Symbol != "AE_TEST_PAIR" {
+			t.Fatal("missing or reordered symbols")
+		}
+		for _, item := range ticks {
+			if item.Price.String() != "0.10000000000000001" || item.Timestamp.Format(time.RFC3339Nano) != "2026-12-12T15:00:00.48Z" {
+				t.Fatal("tick lost precision")
+			}
 		}
 		return nil
 	}}, &logs)
-	req := post(batch)
+	ordinary := strings.Replace(tick, "EVAL:A", "AE_TEST_PAIR", 1)
+	req := post(`{"ticks":[` + tick + `,` + ordinary + `]}`)
 	req.Header.Set(idHeader, "eval-1")
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, req)
-	if got != 1 || w.Code != 200 || w.Body.String() != `{"accepted":1}` || w.Header().Get(idHeader) != "eval-1" {
+	if got != 1 || w.Code != 200 || w.Body.String() != `{"accepted":2}` || w.Header().Get(idHeader) != "eval-1" {
 		t.Fatal("missing commit or invalid acceptance response")
 	}
 	if strings.Count(logs.String(), `"request_id":"eval-1"`) != 2 || !strings.Contains(logs.String(), `"duration_ms":`) ||
-		strings.Contains(logs.String(), testToken) || strings.Contains(logs.String(), "EVAL:A") {
+		strings.Contains(logs.String(), "EVAL:A") {
 		t.Fatal("missing correlation or unsafe logs")
+	}
+}
+
+func TestInvalidSymbolRejectsEntireBatch(t *testing.T) {
+	var logs bytes.Buffer
+	h := testHandler(t, stub{process: func(context.Context, []stream.Tick) error {
+		t.Fatal("invalid batch reached storage")
+		return nil
+	}}, &logs)
+	for _, symbol := range []string{"", " "} {
+		badTick := strings.Replace(tick, "EVAL:A", symbol, 1)
+		r := post(`{"ticks":[` + tick + `,` + badTick + `]}`)
+		r.Header.Set("X-Private", "private-test-header")
+		if got := serve(t, h, r, 400); !strings.Contains(got, "nonblank symbol") {
+			t.Errorf("missing symbol restrictions for %q", symbol)
+		}
+	}
+	if strings.Contains(logs.String(), "private-test-header") || strings.Contains(logs.String(), "EVAL:A") {
+		t.Fatal("request data exposed in logs")
 	}
 }
 
 func TestEvaluationRejectedBeforeStorage(t *testing.T) {
 	h := testHandler(t, stub{}, io.Discard)
-	if _, err := New(stub{}, " ", slog.Default()); err == nil {
-		t.Fatal("blank token accepted")
-	}
-	for _, auth := range []string{"", "Basic " + testToken, "Bearer wrong"} {
-		r := post("bad body")
-		if auth == "" {
-			r.Header.Del("Authorization")
-		} else {
-			r.Header.Set("Authorization", auth)
-		}
-		serve(t, h, r, 401)
-	}
 	r := post(batch)
 	r.Body = io.NopCloser(iotest.ErrReader(os.ErrDeadlineExceeded))
 	serve(t, h, r, 503)
-	r = post(batch)
-	r.Header.Add("Authorization", "Bearer wrong")
-	serve(t, h, r, 401)
 	r = post(batch)
 	r.Header.Set("Content-Type", "text/plain")
 	serve(t, h, r, 415)

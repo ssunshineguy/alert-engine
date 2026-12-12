@@ -84,6 +84,55 @@ func TestDailyIndicators(t *testing.T) {
 	}
 }
 
+func TestIndicatorOutputKeys(t *testing.T) {
+	const raw = `{"all":[
+		{"left":{"indicator":{"name":"BBANDS","interval":"1day","time_period":14}},
+		 "op":"gt","right":{"indicator":{"name":"bbands","interval":"1day","time_period":14,"output":"middle_band"}}},
+		{"left":{"indicator":{"name":"bbands","interval":"1day","output":"upper_band","time_period":14}},
+		 "op":"gt","right":{"indicator":{"name":"macd","interval":"1day"}}},
+		{"left":{"indicator":{"name":"macd","interval":"1day","output":"macd"}},
+		 "op":"gt","right":{"indicator":{"name":"stoch","interval":"1day","output":"slow_k"}}}]}`
+	rule, err := CompileDaily([]byte(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"bbands?output=upper_band&time_period=14", "bbands?output=middle_band&time_period=14", "macd?output=macd", "stoch?output=slow_k"}
+	got := rule.Indicators()
+	if len(got) != len(want) {
+		t.Fatalf("want %d distinct series, got %v", len(want), got)
+	}
+	for n, i := range got {
+		if i.Key() != want[n] {
+			t.Errorf("series %d key = %q, want %q", n, i.Key(), want[n])
+		}
+	}
+}
+
+func TestIndicatorOutputValidation(t *testing.T) {
+	for _, name := range []string{"sma", "ema", "rsi", "roc", "macd", "bbands", "stoch"} {
+		raw := func(output string) []byte {
+			return []byte(`{"left":{"value":0},"op":"gt","right":{"indicator":{"name":"` + name + `","interval":"1day","output":` + output + `}}}`)
+		}
+		bad := []string{`""`, `" "`, `"datetime"`, `null`, `0`, `true`, `[]`, `{}`}
+		if name != "stoch" {
+			bad = append(bad, `"unknown"`)
+		}
+		for _, output := range bad {
+			if _, err := ResolveMode(raw(output), ""); err == nil || !strings.Contains(err.Error(), "indicator.output") {
+				t.Errorf("creating %s with output %s: %v", name, output, err)
+			}
+			if _, err := CompileDaily(raw(output)); err == nil {
+				t.Errorf("compiled %s with output %s", name, output)
+			}
+		}
+		for _, output := range IndicatorOutputs(name) {
+			if _, err := ResolveMode(raw(`"`+output+`"`), ""); err != nil {
+				t.Errorf("rejected %s output %q: %v", name, output, err)
+			}
+		}
+	}
+}
+
 func TestDailyIndicatorParameters(t *testing.T) {
 	for _, attr := range []string{
 		`"name":"price","interval":"1day"`, `"name":"time_series","interval":"1day"`,

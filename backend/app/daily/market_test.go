@@ -20,28 +20,52 @@ func TestMarketFetch(t *testing.T) {
 	const cutoff = "2026-12-11"
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
-		if r.Method != "GET" || r.URL.Path != "/bbands" || q.Get("interval") != "1day" || q.Get("symbol") != "X/USD" ||
+		if r.Method != "GET" || q.Get("interval") != "1day" || q.Get("symbol") != "X/USD" ||
 			q.Get("outputsize") != "3" || q.Get("end_date") != cutoff+"T23:59:59" || q.Get("time_period") != "20" ||
 			q.Has("output") || q.Has("apikey") || r.Header.Get("Authorization") != "apikey fixture" {
 			t.Error("unexpected provider request")
 		}
-		if _, err := io.WriteString(w, `{"status":"ok","meta":{"symbol":"X/USD","interval":"1day"},"values":[
+		var values string
+		switch r.URL.Path {
+		case "/bbands":
+			values = `
    {"datetime":"2026-12-12","upper_band":999,"middle_band":998},
-   {"datetime":"2026-12-11","upper_band":"0.10000000000000001","middle_band":0.1},
-   {"datetime":"2026-12-10","upper_band":"0.1","middle_band":0.09}]}`); err != nil {
+   {"datetime":"2026-12-11","upper_band":"0.10000000000000001","middle_band":0.1,"lower_band":0.08},
+   {"datetime":"2026-12-10","upper_band":"0.1","middle_band":0.09,"lower_band":0.07}`
+		case "/macd":
+			values = `
+   {"datetime":"2026-12-11","macd":"0.2","macd_signal":0.3,"macd_hist":-0.1},
+   {"datetime":"2026-12-10","macd":"0.1","macd_signal":0.2,"macd_hist":-0.1}`
+		default:
+			t.Error("unexpected provider path")
+		}
+		if _, err := io.WriteString(w, `{"status":"ok","meta":{"symbol":"X/USD","interval":"1day"},"values":[`+values+`]}`); err != nil {
 			t.Error(err)
 		}
 	}))
 	defer srv.Close()
 	m := market{srv.Client(), srv.URL, "fixture"}
-	for _, tc := range []struct{ output, want string }{{"upper_band", "0.10000000000000001"}, {"", "0.1"}} {
-		params := map[string]string{"time_period": "20"}
+	for _, tc := range []struct{ name, output, want string }{
+		{"bbands", "", "0.10000000000000001"},
+		{"bbands", "upper_band", "0.10000000000000001"},
+		{"bbands", "middle_band", "0.1"},
+		{"bbands", "lower_band", "0.08"},
+		{"macd", "", "0.2"},
+		{"macd", "macd", "0.2"},
+		{"macd", "macd_signal", "0.3"},
+		{"macd", "macd_hist", "-0.1"},
+	} {
+		params := `"name":"` + tc.name + `","interval":"1day","time_period":20`
 		if tc.output != "" {
-			params["output"] = tc.output
+			params += `,"output":"` + tc.output + `"`
 		}
-		rows, err := m.fetch(t.Context(), "X/USD", cutoff, 3, condition.Indicator{Name: "bbands", Params: params})
+		rule, err := condition.CompileDaily([]byte(`{"left":{"indicator":{` + params + `}},"op":"gt","right":{"value":0}}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows, err := m.fetch(t.Context(), "X/USD", cutoff, 3, rule.Indicators()[0])
 		if err != nil || len(rows) != 2 || rows[cutoff].String() != tc.want || rows["2026-12-10"].IsZero() {
-			t.Fatalf("unexpected series %v: %v", rows, err)
+			t.Fatalf("%s output %q, want %s, got %v: %v", tc.name, tc.output, tc.want, rows, err)
 		}
 	}
 }
@@ -83,6 +107,24 @@ func TestMarketResponses(t *testing.T) {
 		srv.Close()
 		if !errors.Is(err, tc.want) || (err != nil && strings.Contains(err.Error(), "private")) || (err == nil && rows["2026-12-11"].String() != "12") {
 			t.Fatalf("HTTP %d, output %q, body %s: got %v / %v", tc.code, tc.output, tc.body, rows, err)
+		}
+	}
+}
+
+func TestMissingDefaultOutput(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if _, err := io.WriteString(w, `{"status":"ok","meta":{"symbol":"ABC","interval":"1day"},"values":[{"datetime":"2026-12-11","middle_band":"10"}]}`); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer srv.Close()
+	m := market{srv.Client(), srv.URL, "fixture"}
+	for _, ind := range []condition.Indicator{
+		{Name: "bbands"},
+		{Name: "bbands", Params: map[string]string{"output": "upper_band"}},
+	} {
+		if rows, err := m.fetch(t.Context(), "ABC", "2026-12-11", 1, ind); !errors.Is(err, ErrUnsupported) || rows != nil {
+			t.Fatalf("used the only available field in place of upper_band: %v, %v", rows, err)
 		}
 	}
 }

@@ -65,10 +65,6 @@ func requests(next http.Handler, logger *slog.Logger, limit int) http.Handler {
 			fail(ctx, w, 400, "Send one X-Request-ID with 1 to 128 letters, digits, dots, underscores or hyphens.")
 			return
 		}
-		if r.Method == http.MethodPost && len(r.Header.Values("Authorization")) > 1 {
-			fail(ctx, w, 401, unauthorized)
-			return
-		}
 		ctx, cancel := context.WithDeadline(ctx, start.Add(requestTimeout))
 		defer cancel()
 		select {

@@ -49,12 +49,12 @@ func TestRun(t *testing.T) {
 			return
 		}
 		for _, raw := range []string{
+			`{"event":"price","symbol":"EUR/USD","price":0.10000000000000001,"timestamp":1592249566}`,
+			`{"event":"price","symbol":"EUR/USD","price":5,"timestamp":1}`,
 			`{"event":"subscribe-status","status":"warning","fails":[{"symbol":"RETRY"}]}`,
 			`{"event":"price","symbol":"EVAL:A","price":3,"timestamp":1}`,
 			`{"event":"price","symbol":"EUR/USD","price":1e99999999,"timestamp":1}`,
 			`{"event":"price","symbol":"EUR/USD","timestamp":1}`,
-			`{"event":"price","symbol":"EUR/USD","price":0.10000000000000001,"timestamp":1592249566}`,
-			`{"event":"price","symbol":"EUR/USD","price":5,"timestamp":1}`,
 			`{"event":"price","symbol":"EUR/USD","price":19e-1,"timestamp":1592249566}`,
 		} {
 			if err := websocket.Message.Send(ws, raw); err != nil {
@@ -76,7 +76,19 @@ func TestRun(t *testing.T) {
 	var ticks []stream.Tick
 	var pending *stream.Tick
 	var logs bytes.Buffer
-	c := Client{URL: "ws" + strings.TrimPrefix(server.URL, "http"), Key: key, Logger: slog.New(slog.NewJSONHandler(&logs, nil))}
+	firstRead := time.Unix(1592249570, 123456789).In(time.FixedZone("test", 3600))
+	secondRead := make(chan struct{})
+	var frames atomic.Int32
+	c := Client{
+		URL: "ws" + strings.TrimPrefix(server.URL, "http"), Key: key, Logger: slog.New(slog.NewJSONHandler(&logs, nil)),
+		Now: func() time.Time {
+			n := frames.Add(1)
+			if n == 2 {
+				close(secondRead)
+			}
+			return firstRead.Add(time.Duration(n-1) * time.Second)
+		},
+	}
 	err := c.Run(ctx, func(context.Context) ([]string, error) {
 		if len(ticks) >= 3 {
 			return []string{"BTC/USD", "GBP/USD", "RETRY"}, nil
@@ -88,9 +100,14 @@ func TestRun(t *testing.T) {
 		}
 		if pending == nil {
 			pending = &batch[0]
+			select {
+			case <-secondRead:
+			case <-ctx.Done():
+				t.Fatal("the reader did not timestamp the next frame while delivery was blocked")
+			}
 			return errors.Join(stream.ErrRetry, errors.New("transient storage failure"))
 		}
-		if len(ticks) == 0 && (pending.Symbol != batch[0].Symbol || !pending.Price.Equal(batch[0].Price) || pending.Timestamp != batch[0].Timestamp) {
+		if len(ticks) == 0 && (pending.Symbol != batch[0].Symbol || !pending.Price.Equal(batch[0].Price) || pending.Timestamp != batch[0].Timestamp || pending.ReceivedAt != batch[0].ReceivedAt) {
 			t.Fatal("received a different quote before retrying the pending quote")
 		}
 		ticks = append(ticks, batch[0])
@@ -106,6 +123,9 @@ func TestRun(t *testing.T) {
 		t.Fatalf("run error %v, connections %d, ticks %v", err, connections.Load(), ticks)
 	}
 	first := ticks[0]
+	if first.ReceivedAt != firstRead.UTC() || ticks[1].ReceivedAt != firstRead.UTC().Add(time.Second) {
+		t.Fatalf("receipt times changed across queueing or retry: %v, %v", first.ReceivedAt, ticks[1].ReceivedAt)
+	}
 	if first.Symbol != "EUR/USD" || first.Price.String() != "0.10000000000000001" || !first.Price.GreaterThan(decimal.RequireFromString("0.1")) || first.Timestamp != time.Unix(1592249566, 0).UTC() {
 		t.Fatalf("first tick: %+v", first)
 	}

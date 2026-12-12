@@ -141,8 +141,10 @@ function operand(metrics, side) {
             const label = spec.label || key.replaceAll('_', ' ');
             const options = spec.type === 'boolean' ? ['true', 'false'] : spec.options;
             const initial = String(spec.default ?? '');
-            const control = options
-                ? select([['', 'Choose…'], ...options.map(v => [v, v])], initial)
+            const choices = options?.map(v => [v, v]);
+            if (choices && (key !== 'output' || !options.includes(initial))) choices.unshift(['', 'Choose…']);
+            const control = choices
+                ? select(choices, initial)
                 : input(spec.required ? 'Required' : 'Optional', initial);
             params.append(field(label, control));
             values.push(() => [key, parameter(control.value.trim(), spec, label)]);

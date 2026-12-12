@@ -61,13 +61,11 @@ services:
       PGSSLMODE: disable
       PGPASSWORD_FILE: /run/secrets/rules_worker_password
       TWELVE_DATA_KEY_FILE: /run/secrets/twelve_data_key
-      EVAL_TOKEN_FILE: /run/secrets/eval_token
       WORKER_ADDR: ":8080"
       LOG_LEVEL: ${LOG_LEVEL:-info}
     secrets:
       - rules_worker_password
       - twelve_data_key
-      - eval_token
     ports:
       - "127.0.0.1:${WORKER_HOST_PORT:-18085}:8080"
     depends_on:
@@ -115,6 +113,7 @@ services:
     build: ./frontend
     environment:
       API_URL: http://api:8080
+      WORKER_URL: http://rules-worker:8080
       FRONTEND_HOST: "0.0.0.0"
       FRONTEND_PORT: "8080"
       FRONTEND_HOST_PORT: "${FRONTEND_HOST_PORT:-18084}"
@@ -182,8 +181,6 @@ secrets:
     file: ${DB_SECRET_DIR:-./.local/db}/api
   rules_worker_password:
     file: ${DB_SECRET_DIR:-./.local/db}/rules_worker
-  eval_token:
-    file: ${EVAL_TOKEN_FILE:-${HOME}/.tokens/alert-engine-eval}
 
 volumes:
   pgdata:

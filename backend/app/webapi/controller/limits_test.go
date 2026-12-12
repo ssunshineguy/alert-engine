@@ -64,19 +64,19 @@ func TestFullCatalogLimitCoversWrite(t *testing.T) {
 	check("/instruments", 200)
 }
 
-func TestDeadlineAndEvaluationAccess(t *testing.T) {
+func TestDeadlineAndWorkerRoute(t *testing.T) {
 	h := newRouter(t, fakeStore{login: func(context.Context, string) error { return context.DeadlineExceeded }}, io.Discard)
 	for _, tc := range []struct {
 		path, body string
 		status     int
 	}{
 		{"/login", `{"login":"test"}`, 503},
-		{"/eval/ticks", `{"ticks":[]}`, 401},
+		{"/eval/ticks", `{"ticks":[]}`, 404},
 	} {
 		r := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(tc.body))
 		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Authorization", "Bearer invalid-test-value")
+		req.Header.Set("Cookie", "session=invalid-test-value")
 		h.ServeHTTP(r, req)
 		var problem struct{ Error string }
 		if r.Code != tc.status || json.Unmarshal(r.Body.Bytes(), &problem) != nil || problem.Error == "" ||

@@ -29,11 +29,15 @@ func (e OrderError) Unwrap() error { return ErrOrder }
 // ErrInvalid identifies input that cannot be represented in storage.
 var ErrInvalid = errors.New("invalid tick")
 
-// Tick uses provider event time, including equal timestamps within a symbol.
+// ErrCorrection marks a closed candle update that cannot trigger a live price rule.
+var ErrCorrection = errors.New("quote belongs to a closed market minute")
+
+// Tick preserves the provider timestamp for ordering and sets ReceivedAt only for WebSocket quotes.
 type Tick struct {
-	Symbol    string
-	Price     decimal.Decimal
-	Timestamp time.Time
+	Symbol     string
+	Price      decimal.Decimal
+	Timestamp  time.Time
+	ReceivedAt time.Time
 }
 
 // Alert separates event time from the detection time used by the alerts cursor.

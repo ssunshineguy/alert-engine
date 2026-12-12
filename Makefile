@@ -15,7 +15,7 @@ export DB_SECRET_DIR ?= $(CURDIR)/.local/db
 
 up: check-daily-key
 	@bash backend/scripts/db-secrets.sh
-	$(COMPOSE) up --detach --build --wait --wait-timeout 90 daily-cron api frontend
+	$(COMPOSE) up --detach --build --wait --wait-timeout 90 daily-cron rules-worker api frontend
 
 frontend-up:
 	@bash backend/scripts/db-secrets.sh
@@ -57,12 +57,10 @@ daily-cron: check-daily-key
 	@bash backend/scripts/db-secrets.sh
 	$(COMPOSE) up --detach --build --wait --wait-timeout 60 daily-cron
 
-export EVAL_TOKEN_FILE ?= $(HOME)/.tokens/alert-engine-eval
 export WORKER_UID ?= $(shell id -u)
 
 .PHONY: rules-worker test-worker
 rules-worker: check-daily-key
-	@test -f "$(EVAL_TOKEN_FILE)" && test -r "$(EVAL_TOKEN_FILE)" && test -s "$(EVAL_TOKEN_FILE)" || { echo "Set EVAL_TOKEN_FILE to a readable, non-empty token file" >&2; exit 1; }
 	@bash backend/scripts/db-secrets.sh
 	$(COMPOSE) up --detach --build --wait --wait-timeout 60 rules-worker
 
