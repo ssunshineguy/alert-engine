@@ -21,7 +21,7 @@ type Alert struct {
 	AlertID string `json:"alert_id"`
 	RuleID  RuleId `json:"rule_id"`
 	Symbol  Symbol `json:"symbol"`
-	// UTC time of WebSocket receipt, evaluation tick timestamp, daily candle close or press release
+	// UTC time of the provider tick, submitted evaluation tick, daily candle close or press release
 	// publication. The minute reported by the WebSocket provider identifies the candle.
 	TriggeredAt time.Time `json:"triggered_at"`
 	// UTC time when the engine detected the firing. Used for filtering and ordering.

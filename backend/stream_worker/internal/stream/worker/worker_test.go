@@ -61,7 +61,7 @@ func testWorker(t *testing.T, at time.Time) (*Worker, *testStore) {
 	return w, store
 }
 
-func TestWebSocketReceiptAndMarketMinute(t *testing.T) {
+func TestWebSocketEventTimeAndMarketMinute(t *testing.T) {
 	minute := time.Date(2026, 12, 12, 13, 0, 0, 0, time.UTC)
 	received := minute.Add(time.Minute - 5*time.Millisecond)
 	detected := received.Add(20 * time.Millisecond)
@@ -77,11 +77,35 @@ func TestWebSocketReceiptAndMarketMinute(t *testing.T) {
 	quote(minute, minute.Add(time.Minute), 99)
 	quote(minute.Add(time.Minute), detected, 102)
 	w.Close()
-	if len(s.alerts) != 1 || s.alerts[0].TriggeredAt != received || s.alerts[0].DetectedAt != detected || s.state["BTC/USD"].Timestamp != minute.Add(time.Minute) {
+	if len(s.alerts) != 1 || s.alerts[0].TriggeredAt != minute || s.alerts[0].DetectedAt != detected || s.state["BTC/USD"].Timestamp != minute.Add(time.Minute) {
 		t.Fatalf("quote lost, replayed or timestamp changed: %+v", s.alerts)
 	}
 	if len(s.rows) != 1 || !s.rows[0].Open.Equal(decimal.NewFromInt(101)) || !s.rows[0].Close.Equal(decimal.NewFromInt(99)) {
 		t.Fatal("correction must update only the candle, without rearming a price rule")
+	}
+}
+
+func TestWebSocketRearmKeepsProviderTime(t *testing.T) {
+	event := time.Date(2026, 12, 12, 13, 0, 17, 0, time.UTC)
+	detected := event.Add(5 * time.Second)
+	w, s := testWorker(t, detected)
+	for i, price := range []int64{101, 99, 102} {
+		quote := stream.Tick{
+			Symbol: "BTC/USD", Price: decimal.NewFromInt(price),
+			Timestamp: event, ReceivedAt: event.Add(time.Duration(i+1) * time.Second),
+		}
+		if err := w.Live(t.Context(), []stream.Tick{quote}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w.Close()
+	if len(s.alerts) != 2 {
+		t.Fatalf("expected two firings within one provider second, got %d", len(s.alerts))
+	}
+	for _, alert := range s.alerts {
+		if !alert.TriggeredAt.Equal(event) || !alert.DetectedAt.Equal(detected) {
+			t.Fatalf("unexpected event or detection time: %+v", alert)
+		}
 	}
 }
 
@@ -115,7 +139,7 @@ func TestLiveQuoteAfterEvalInSameMinute(t *testing.T) {
 	if err := w.Process(t.Context(), []stream.Tick{quote}); err != nil {
 		t.Fatal(err)
 	}
-	if len(s.alerts) != 1 || s.alerts[0].TriggeredAt != quote.ReceivedAt || s.state[eval.Symbol].Timestamp != eval.Timestamp {
+	if len(s.alerts) != 1 || s.alerts[0].TriggeredAt != quote.Timestamp || s.state[eval.Symbol].Timestamp != eval.Timestamp {
 		t.Fatalf("same minute clock regression: %+v", s.alerts)
 	}
 	eval.Timestamp = eval.Timestamp.Add(-time.Nanosecond)

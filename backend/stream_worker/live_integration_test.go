@@ -162,7 +162,7 @@ func testLiveStream(t *testing.T, api workerAPI, address, passwordFile string, s
 		}
 	}
 	since := time.Unix(0, 0)
-	first := func(symbol string) testTick { return testTick{symbol, "0.10000000000000001", receivedAt} }
+	first := func(symbol string) testTick { return testTick{symbol, "0.10000000000000001", minute} }
 	live := api.checkAlerts(t, "s01", since, first(symbols[0]))
 	if !live[0].Detected.Equal(detectedAt) {
 		t.Fatalf("detection time: got %v, want %v", live[0].Detected, detectedAt)
