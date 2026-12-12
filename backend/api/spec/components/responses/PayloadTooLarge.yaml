@@ -1,0 +1,10 @@
+description: The request body exceeds the allowed size.
+headers:
+  X-Request-Id:
+    $ref: ../headers/RequestId.yaml
+content:
+  application/json:
+    schema:
+      $ref: ../schemas/common/ErrorResponse.yaml
+    example:
+      error: "Reduce the request body size."

@@ -1,0 +1,6 @@
+title: Login
+type: string
+minLength: 1
+pattern: '\S'
+description: Case-sensitive login used to group rules and alerts.
+example: demo-trader

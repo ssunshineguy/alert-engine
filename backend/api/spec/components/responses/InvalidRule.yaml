@@ -1,0 +1,10 @@
+description: Malformed JSON or an invalid rule. The message names the field to correct.
+headers:
+  X-Request-Id:
+    $ref: ../headers/RequestId.yaml
+content:
+  application/json:
+    schema:
+      $ref: ../schemas/common/ErrorResponse.yaml
+    example:
+      error: "condition.left.indicator.interval must be one of 1day, 1min, 5min or 1h."

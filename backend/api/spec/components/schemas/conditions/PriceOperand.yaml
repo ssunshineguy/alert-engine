@@ -1,0 +1,11 @@
+title: PriceOperand
+type: object
+additionalProperties: false
+required: [price]
+properties:
+  price:
+    description: Latest tick price on the stream or the closing price of a daily candle.
+    type: object
+    additionalProperties: false
+    maxProperties: 0
+    example: {}

@@ -1,0 +1,27 @@
+title: MetricParameter
+type: object
+description: Definition of one input in the rule editor.
+required: [type]
+properties:
+  type:
+    type: string
+    enum: [integer, number, boolean, string, select]
+  label:
+    type: string
+  required:
+    type: boolean
+  default:
+    description: Suggested initial value for this control.
+    oneOf:
+      - type: string
+      - type: boolean
+      - $ref: ../common/Decimal.yaml
+  min:
+    $ref: ../common/Decimal.yaml
+  max:
+    $ref: ../common/Decimal.yaml
+  options:
+    type: array
+    description: Choices for a select control.
+    items:
+      type: string

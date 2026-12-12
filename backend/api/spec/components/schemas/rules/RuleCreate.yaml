@@ -1,0 +1,11 @@
+title: RuleCreate
+type: object
+additionalProperties: false
+required: [name, symbols, condition]
+properties:
+  name:
+    $ref: ./RuleName.yaml
+  symbols:
+    $ref: ./Symbols.yaml
+  condition:
+    $ref: ../conditions/Condition.yaml

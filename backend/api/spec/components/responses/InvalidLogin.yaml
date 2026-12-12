@@ -1,0 +1,10 @@
+description: Malformed JSON, an invalid request header or a missing, blank or invalid login.
+headers:
+  X-Request-Id:
+    $ref: ../headers/RequestId.yaml
+content:
+  application/json:
+    schema:
+      $ref: ../schemas/common/ErrorResponse.yaml
+    example:
+      error: "login must contain at least one non-whitespace character."

@@ -1,0 +1,11 @@
+title: Operator
+type: string
+enum: [gt, gte, lt, lte, crosses_above, crosses_below]
+description: |
+  `gt`, `gte`, `lt` and `lte` compare the current left and right values.
+
+  - `crosses_above` requires previous left ≤ right and current left > right.
+  - `crosses_below` requires previous left ≥ right and current left < right.
+
+  A crossing needs a previous observation for the same symbol.
+example: crosses_below

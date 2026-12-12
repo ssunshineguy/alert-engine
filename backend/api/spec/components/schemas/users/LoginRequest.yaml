@@ -1,0 +1,7 @@
+title: LoginRequest
+type: object
+additionalProperties: false
+required: [login]
+properties:
+  login:
+    $ref: ./Login.yaml

@@ -1,0 +1,30 @@
+x-ogen-operation-group: WebAPI
+parameters:
+  - $ref: ../components/parameters/UserId.yaml
+  - $ref: ../components/parameters/RuleId.yaml
+  - $ref: ../components/parameters/RequestId.yaml
+
+delete:
+  operationId: deleteRule
+  tags: [Rules]
+  summary: Delete a rule
+  description: |
+    Stop evaluating the rule and remove it from this user's active list.
+    A deleted rule can no longer be backtested. A rule owned by another
+    login returns the same 404 response as an unknown rule.
+  responses:
+    '204':
+      description: Rule deleted. The response has no body.
+      headers:
+        X-Request-Id:
+          $ref: ../components/headers/RequestId.yaml
+    '400':
+      $ref: ../components/responses/BadRequest.yaml
+    '404':
+      $ref: ../components/responses/RuleNotFound.yaml
+    '429':
+      $ref: ../components/responses/TooManyRequests.yaml
+    '503':
+      $ref: ../components/responses/Unavailable.yaml
+    default:
+      $ref: ../components/responses/UnexpectedError.yaml

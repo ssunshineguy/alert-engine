@@ -1,0 +1,7 @@
+name: user_id
+in: path
+required: true
+description: Use the login directly or the `user_id` returned by `POST /login`. No prior registration is required.
+schema:
+  $ref: ../schemas/users/Login.yaml
+example: demo-trader

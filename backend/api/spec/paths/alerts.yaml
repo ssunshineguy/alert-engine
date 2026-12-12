@@ -1,0 +1,48 @@
+x-ogen-operation-group: WebAPI
+parameters:
+  - $ref: ../components/parameters/UserId.yaml
+  - $ref: ../components/parameters/Since.yaml
+  - $ref: ../components/parameters/RequestId.yaml
+
+get:
+  operationId: listAlerts
+  tags: [Alerts]
+  summary: List live alerts
+  description: |
+    Return this user's saved firings with `detected_at >= since`, oldest
+    detection first. An event may have happened earlier than the filter time.
+    The result includes committed evaluation ticks. A user with no matching
+    alerts receives an empty array.
+  responses:
+    '200':
+      description: Firings ordered by detection time.
+      headers:
+        X-Request-Id:
+          $ref: ../components/headers/RequestId.yaml
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/alerts/AlertList.yaml
+          examples:
+            crossing:
+              summary: The second tick in the evaluation example
+              value:
+                alerts:
+                  - alert_id: da6e93bb-2d12-4ca9-bccc-f43555e40062
+                    rule_id: ac5b9e3f-bb13-46a2-bc14-7b0437d497ac
+                    symbol: 'EVAL:A'
+                    triggered_at: '2026-12-12T15:00:00.480Z'
+                    detected_at: '2026-12-12T15:04:10.012Z'
+                    values: {price: 1.0852}
+            empty:
+              summary: No matching alerts
+              value:
+                alerts: []
+    '400':
+      $ref: ../components/responses/BadRequest.yaml
+    '429':
+      $ref: ../components/responses/TooManyRequests.yaml
+    '503':
+      $ref: ../components/responses/Unavailable.yaml
+    default:
+      $ref: ../components/responses/UnexpectedError.yaml

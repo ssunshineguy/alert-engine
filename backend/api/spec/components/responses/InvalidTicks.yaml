@@ -1,0 +1,10 @@
+description: Malformed body or invalid tick order. No tick from this batch was applied.
+headers:
+  X-Request-Id:
+    $ref: ../headers/RequestId.yaml
+content:
+  application/json:
+    schema:
+      $ref: ../schemas/common/ErrorResponse.yaml
+    example:
+      error: "ticks[1]: EVAL:A timestamp 2026-12-12T15:00:00.100Z is before the previous tick"

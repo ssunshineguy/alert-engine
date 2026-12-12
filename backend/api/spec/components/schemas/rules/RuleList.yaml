@@ -1,0 +1,9 @@
+title: RuleList
+type: object
+additionalProperties: false
+required: [rules]
+properties:
+  rules:
+    type: array
+    items:
+      $ref: ./Rule.yaml

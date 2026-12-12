@@ -1,0 +1,11 @@
+title: AnyCondition
+description: True when at least one child condition is true for the current symbol.
+type: object
+additionalProperties: false
+required: [any]
+properties:
+  any:
+    type: array
+    minItems: 1
+    items:
+      $ref: ./Condition.yaml

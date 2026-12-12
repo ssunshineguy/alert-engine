@@ -1,0 +1,7 @@
+title: Operand
+description: Use exactly one operand on each side of the comparison.
+oneOf:
+  - $ref: ./PriceOperand.yaml
+  - $ref: ./ValueOperand.yaml
+  - $ref: ./IndicatorOperand.yaml
+  - $ref: ./FieldOperand.yaml

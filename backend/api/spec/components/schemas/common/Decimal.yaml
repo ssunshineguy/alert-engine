@@ -1,0 +1,7 @@
+title: Decimal
+type: number
+format: decimal
+description: |
+  Exact base-10 JSON number. Send zero or fractional values without quotes.
+  For example, `0.10000000000000001` is greater than `0.1`.
+example: 1.085
