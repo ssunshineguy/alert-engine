@@ -13,7 +13,9 @@ test('indicator output follows the selected metric and preserves the chosen line
                 append(...items) { this.children.push(...items); },
                 prepend(...items) { this.children.unshift(...items); },
                 replaceChildren(...items) {
+                    for (const child of this.children) child.parentNode = null;
                     this.children = items;
+                    for (const child of items) child.parentNode = this;
                     if (tag === 'select') this.value = items[0]?.value;
                 },
                 setAttribute() {}, addEventListener() {}, focus() {},
@@ -34,8 +36,13 @@ test('indicator output follows the selected metric and preserves the chosen line
         metric('bbands', ['upper_band', 'middle_band', 'lower_band']),
     ];
     const view = document.createElement('main');
-    await builder(view, { metrics: async () => ({ metrics }) });
+    await builder(view, { metrics: async mode => ({ metrics: mode === 'daily' ? metrics : metrics.slice(0, 1) }) });
     const control = label => nodes.findLast(n => n.tag === 'label' && n.textContent === label).children[0];
+    const mode = control('Evaluation mode');
+    assert.equal(mode.value, 'stream');
+    assert.deepEqual(control('Left operand').children.map(option => option.value), ['price', ':value']);
+    mode.value = 'daily';
+    await mode.onchange();
     const left = control('Left operand');
     control('Value').value = '0.10000000000000001';
     for (const { code, parameters: { output } } of metrics.slice(1)) {

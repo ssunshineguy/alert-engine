@@ -500,8 +500,8 @@ func (s *ErrorResponse) SetError(val string) {
 // Ref: #/components/schemas/FieldOperand
 type FieldOperand struct {
 	// Endpoint followed by a dotted JSON path. Numeric segments are zero-based array indices. Index 0
-	// selects the latest report. Rules with fields can be saved in daily mode but cannot produce alerts or
-	// run backtests yet.
+	// selects the latest report. Rules with fields can be saved when mode is omitted but cannot produce
+	// alerts or run backtests yet.
 	Field string `json:"field"`
 }
 
@@ -516,9 +516,10 @@ func (s *FieldOperand) SetField(val string) {
 }
 
 // Indicators use closed candles. Supply any indicator-specific Twelve Data parameters alongside `name`
-// and `interval`. Use `roc` for percentage change. Unsupported intervals and invalid output names for
-// known indicators return HTTP 400 with a reason. For other indicators the engine checks the selected
-// line when it reads the provider response.
+// and `interval`. Use `roc` for percentage change. Raw candle fields (open, high, low, close, volume)
+// are not indicator names. Use the price operand for the daily close. Unsupported intervals and
+// invalid output names for known indicators return HTTP 400 with a reason. For other indicators the
+// engine checks the selected line when it reads the provider response.
 // Ref: #/components/schemas/Indicator
 type Indicator struct {
 	// Twelve Data indicator name. Only 1day indicators can produce alerts or run backtests.
@@ -1225,8 +1226,8 @@ func (s *MetricParameters) init() MetricParameters {
 	return m
 }
 
-// A fresh news item for the current symbol. Rules with news can be saved in daily mode but cannot
-// produce alerts or run backtests yet.
+// A fresh news item for the current symbol. Rules with news can be saved when mode is omitted but
+// cannot produce alerts or run backtests yet.
 // Ref: #/components/schemas/NewsCondition
 type NewsCondition struct {
 	News NewsConditionNews `json:"news"`
@@ -2007,10 +2008,11 @@ func (s *RuleListHeaders) SetResponse(val RuleList) {
 
 func (*RuleListHeaders) listRulesRes() {}
 
-// Evaluate on each tick (stream) or on closed daily candles (daily). Omit mode when creating a rule to
-// infer it from the condition. Price-only rules default to stream. A 1day indicator, field or news
-// requires daily. Intraday indicators require stream. Mixing both clocks is invalid. Lists include the
-// resolved mode.
+// Evaluate on each tick (stream) or on closed daily candles (daily). Explicit stream supports prices
+// and constants. Explicit daily also supports 1day indicators. EVAL: symbols require stream. Omit mode
+// when creating a rule to infer it from the condition. Price-only rules default to stream. A 1day
+// indicator, field or news requires daily. Intraday indicators require stream. Mixing both clocks is
+// invalid. Lists include the resolved mode.
 // Ref: #/components/schemas/RuleMode
 type RuleMode string
 

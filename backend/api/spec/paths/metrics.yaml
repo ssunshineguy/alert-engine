@@ -1,5 +1,6 @@
 x-ogen-operation-group: WebAPI
 parameters:
+  - $ref: ../components/parameters/CatalogMode.yaml
   - $ref: ../components/parameters/RequestId.yaml
 
 get:
@@ -11,6 +12,9 @@ get:
     an empty object. For an indicator, use its code as `indicator.name` and
     send the values selected by the user alongside it. The same definition
     can be used with different lookback periods.
+    With mode=stream, only price is available for realtime evaluation.
+    With mode=daily, indicators are limited to the 1day interval.
+    Omit mode to include definitions that can only be saved.
   responses:
     '200':
       description: Active metrics with the controls used to configure them.

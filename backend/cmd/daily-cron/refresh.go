@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"maps"
 	"slices"
 	"time"
 
@@ -62,11 +63,11 @@ func (j *refresh) cycle(ctx context.Context, cfg *pgx.ConnConfig, now time.Time)
 	if err := db.cleanup(ctx); err != nil {
 		return err
 	}
-	items, err := db.list(ctx)
+	rules, err := db.dailyRules(ctx)
 	if err != nil {
 		return err
 	}
-	rules, err := db.dailyRules(ctx)
+	items, err := db.list(ctx, slices.Collect(maps.Keys(rules)))
 	if err != nil {
 		return err
 	}

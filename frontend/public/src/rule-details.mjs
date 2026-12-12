@@ -48,7 +48,7 @@ export function ruleDetails(rule, api, onBack, onDeleted, busy) {
     });
     const panel = element('article', 'panel stack rule-detail');
     panel.append(element('h1', '', rule.name), element('small', 'muted', 'Rule ID · ' + rule.rule_id),
-        element('strong', '', rule.mode === 'daily' ? 'Daily · On closed candles' : 'Stream · On each tick'),
+        element('strong', '', rule.mode === 'daily' ? 'Daily · On closed candles' : 'Realtime · On each tick'),
         element('h2', '', 'Instruments'),
         box('line', ...rule.symbols.map(symbol => element('code', 'chip', symbol))),
         element('h2', '', 'Conditions'), conditionTree(rule.condition));

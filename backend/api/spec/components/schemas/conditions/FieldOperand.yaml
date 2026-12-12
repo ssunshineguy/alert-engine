@@ -10,5 +10,5 @@ properties:
     description: |
       Endpoint followed by a dotted JSON path. Numeric segments are zero-based
       array indices. Index 0 selects the latest report. Rules with fields can
-      be saved in daily mode but cannot produce alerts or run backtests yet.
+      be saved when mode is omitted but cannot produce alerts or run backtests yet.
     example: earnings.earnings.0.surprise_prc

@@ -14,7 +14,7 @@ import (
 
 type catalogStub struct{ Store }
 
-func (catalogStub) Instruments(_ context.Context, query string, limit int) ([]webapi.Instrument, error) {
+func (catalogStub) Instruments(_ context.Context, query string, limit int, mode string) ([]webapi.Instrument, error) {
 	return []webapi.Instrument{{Symbol: "AAPL", Name: "Apple", Type: "stock"}}, nil
 }
 

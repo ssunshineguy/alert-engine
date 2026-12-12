@@ -2,6 +2,8 @@ title: Indicator
 description: |
   Indicators use closed candles. Supply any indicator-specific Twelve Data
   parameters alongside `name` and `interval`. Use `roc` for percentage change.
+  Raw candle fields (open, high, low, close, volume) are not indicator names.
+  Use the price operand for the daily close.
   Unsupported intervals and invalid output names for known indicators return
   HTTP 400 with a reason. For other indicators the engine checks the
   selected line when it reads the provider response.

@@ -37,12 +37,12 @@ export function client(user, signal) {
     const base = '/users/' + segment(user);
     const rules = base + '/rules';
     return {
-        instruments: (q, searchSignal) => {
-            const query = new URLSearchParams({ limit: '30' });
+        instruments: (mode, q, searchSignal) => {
+            const query = new URLSearchParams({ mode, limit: '30' });
             if (q) query.set('q', q);
             return request('/instruments?' + query, AbortSignal.any([signal, searchSignal]));
         },
-        metrics: () => request('/metrics', signal),
+        metrics: mode => request('/metrics?' + new URLSearchParams({ mode }), signal),
         rules: () => request(rules, signal),
         create: rule => request(rules, signal, 'POST', rule),
         remove: id => request(rules + '/' + segment(id), signal, 'DELETE'),

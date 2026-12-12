@@ -107,6 +107,12 @@ paths:
         registration step. The instrument and metric catalogs are suggestions
         for the editor. A valid symbol or indicator can be used without a catalog entry.
 
+        Set mode to daily for closed candles or stream for realtime ticks.
+        Explicit modes require executable conditions. Both accept price and
+        numbers. Only daily accepts 1day indicators. EVAL: symbols are stream-only.
+        If mode is omitted, the engine infers it and also permits saving
+        intraday indicators, fields and news without live evaluation.
+
         Use `all` for AND, `any` for OR, or a comparison with a left and a
         right operand. Both sides accept constants, prices, indicators and fields.
         The examples cover a daily backtest, multiple symbols, live ticks,
@@ -182,26 +188,18 @@ paths:
                         interval: 1day
                         time_period: 20
               stream:
-                summary: Live forex price and the last closed RSI
+                summary: Realtime forex price
                 value:
-                  name: EUR/USD breaks 1.085 with low RSI
+                  name: EUR/USD breaks 1.085
+                  mode: stream
                   symbols:
                     - EUR/USD
                   condition:
-                    all:
-                      - left:
-                          price: {}
-                        op: crosses_above
-                        right:
-                          value: 1.085
-                      - left:
-                          indicator:
-                            name: rsi
-                            interval: 5min
-                            time_period: 14
-                        op: lt
-                        right:
-                          value: 40
+                    left:
+                      price: {}
+                    op: crosses_above
+                    right:
+                      value: 1.085
               evaluation:
                 summary: Cross the threshold with the example evaluation batch
                 value:
@@ -229,7 +227,7 @@ paths:
                     right:
                       field: earnings.earnings.0.eps_estimate
               news:
-                summary: One alert per new article
+                summary: Save a news condition without live evaluation
                 value:
                   name: Fresh AAPL news
                   symbols:
@@ -530,6 +528,7 @@ paths:
   /instruments:
     x-ogen-operation-group: WebAPI
     parameters:
+      - $ref: '#/components/parameters/CatalogMode'
       - $ref: '#/components/parameters/RequestId'
       - $ref: '#/components/parameters/InstrumentQuery'
       - $ref: '#/components/parameters/InstrumentLimit'
@@ -543,6 +542,8 @@ paths:
         use `?q=AA&limit=30` to search active symbols and names. Exact symbol
         matches come first, followed by symbol prefixes and other matches.
         Without parameters the response includes all active instruments.
+        Market symbols can be used in either mode. Daily excludes EVAL: symbols.
+        Both modes exclude malformed market symbols before ranking and limiting.
       responses:
         '200':
           description: Instruments available in the rule editor.
@@ -575,6 +576,7 @@ paths:
   /metrics:
     x-ogen-operation-group: WebAPI
     parameters:
+      - $ref: '#/components/parameters/CatalogMode'
       - $ref: '#/components/parameters/RequestId'
     get:
       operationId: listMetrics
@@ -586,6 +588,9 @@ paths:
         an empty object. For an indicator, use its code as `indicator.name` and
         send the values selected by the user alongside it. The same definition
         can be used with different lookback periods.
+        With mode=stream, only price is available for realtime evaluation.
+        With mode=daily, indicators are limited to the 1day interval.
+        Omit mode to include definitions that can only be saved.
       responses:
         '200':
           description: Active metrics with the controls used to configure them.
@@ -693,7 +698,9 @@ components:
       example: EUR/USD
     Symbols:
       title: Symbols
-      description: Evaluate the condition independently for each symbol in the list.
+      description: |
+        Evaluate each symbol independently. Use at most 1024 bytes per symbol,
+        without commas or line breaks. EVAL: symbols require stream mode.
       type: array
       minItems: 1
       items:
@@ -710,6 +717,8 @@ components:
         - daily
       description: |
         Evaluate on each tick (stream) or on closed daily candles (daily).
+        Explicit stream supports prices and constants. Explicit daily also supports
+        1day indicators. EVAL: symbols require stream.
         Omit mode when creating a rule to infer it from the condition.
         Price-only rules default to stream. A 1day indicator, field or news
         requires daily. Intraday indicators require stream. Mixing both clocks
@@ -750,6 +759,8 @@ components:
       description: |
         Indicators use closed candles. Supply any indicator-specific Twelve Data
         parameters alongside `name` and `interval`. Use `roc` for percentage change.
+        Raw candle fields (open, high, low, close, volume) are not indicator names.
+        Use the price operand for the daily close.
         Unsupported intervals and invalid output names for known indicators return
         HTTP 400 with a reason. For other indicators the engine checks the
         selected line when it reads the provider response.
@@ -811,7 +822,7 @@ components:
           description: |
             Endpoint followed by a dotted JSON path. Numeric segments are zero-based
             array indices. Index 0 selects the latest report. Rules with fields can
-            be saved in daily mode but cannot produce alerts or run backtests yet.
+            be saved when mode is omitted but cannot produce alerts or run backtests yet.
           example: earnings.earnings.0.surprise_prc
     Operand:
       title: Operand
@@ -895,7 +906,7 @@ components:
       title: NewsCondition
       description: |
         A fresh news item for the current symbol. Rules with news can be saved
-        in daily mode but cannot produce alerts or run backtests yet.
+        when mode is omitted but cannot produce alerts or run backtests yet.
       type: object
       additionalProperties: false
       required:
@@ -1229,6 +1240,13 @@ components:
         type: string
         format: date-time
       example: '2026-12-12T15:00:00Z'
+    CatalogMode:
+      name: mode
+      in: query
+      description: Limit editor choices to the selected evaluation mode.
+      schema:
+        $ref: '#/components/schemas/RuleMode'
+      example: daily
     InstrumentQuery:
       name: q
       in: query

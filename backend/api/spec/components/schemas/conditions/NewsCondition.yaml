@@ -1,7 +1,7 @@
 title: NewsCondition
 description: |
   A fresh news item for the current symbol. Rules with news can be saved
-  in daily mode but cannot produce alerts or run backtests yet.
+  when mode is omitted but cannot produce alerts or run backtests yet.
 type: object
 additionalProperties: false
 required: [news]

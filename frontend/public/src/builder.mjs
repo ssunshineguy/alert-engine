@@ -1,7 +1,7 @@
 import { box, button, element, field, input, select, status, failure } from './dom.mjs';
 import { operators, describe, parameter } from './conditions.mjs';
 
-function symbolPicker(api, update) {
+function symbolPicker(api, mode, update) {
     const picker = element('details', 'picker');
     const trigger = element('summary', '', 'Choose instruments');
     const chosen = new Set();
@@ -52,7 +52,7 @@ function symbolPicker(api, update) {
         message.className = 'muted';
         message.textContent = 'Searching…';
         try {
-            const data = await api.instruments(search.value.trim(), current.signal);
+            const data = await api.instruments(mode, search.value.trim(), current.signal);
             if (current.signal.aborted) return;
             instruments = data.instruments;
             if (!instruments.length) message.textContent = 'No instruments found. Try another symbol or name.';
@@ -104,7 +104,7 @@ function symbolPicker(api, update) {
 
 function operand(metrics, side) {
     const choices = metrics.map(m => [m.code, m.code === 'price' ? m.name : m.code.toUpperCase() + ' · ' + m.name]);
-    choices.push([':value', 'Number'], [':field', 'Fundamental field']);
+    choices.push([':value', 'Number']);
     const kind = select(choices, side === 'Right' ? ':value' : metrics.find(m => m.code === 'price')?.code);
     const params = box('params');
     let read;
@@ -121,20 +121,7 @@ function operand(metrics, side) {
             read = () => ({ value: parameter(amount.value.trim(), { type: 'number', required: true }, 'a value') });
             return;
         }
-        if (code === ':field') {
-            const path = input('earnings.earnings.0.surprise_prc');
-            params.append(field('Endpoint and path', path), element('small', 'muted', 'Fields are saved in daily mode. Backtests and alerts for fields are unavailable.'));
-            read = () => {
-                const value = path.value.trim();
-                if (!/^[^.\s]+(\.[^.\s]+)+$/.test(value)) throw new Error('Use a dotted field path, e.g. earnings.earnings.0.surprise_prc.');
-                return { field: value };
-            };
-            return;
-        }
         const { parameters } = metrics.find(m => m.code === code);
-        const intervals = parameters.interval?.options ?? ['1day', '1min', '5min', '1h'];
-        const interval = select(intervals.map(i => [i, i]), intervals.includes('1day') ? '1day' : intervals[0]);
-        params.append(field('Interval', interval));
         const values = [];
         for (const [key, spec] of Object.entries(parameters)) {
             if (key === 'interval' || key === 'name') continue;
@@ -150,9 +137,8 @@ function operand(metrics, side) {
             values.push(() => [key, parameter(control.value.trim(), spec, label)]);
         }
         read = () => {
-            if (!interval.value) throw new Error('Choose an interval.');
             const args = Object.fromEntries(values.map(get => get()).filter(([, v]) => v !== undefined));
-            return { indicator: { name: code, interval: interval.value, ...args } };
+            return { indicator: { name: code, interval: '1day', ...args } };
         };
     }
     kind.onchange = configure;
@@ -195,8 +181,7 @@ function group(metrics, update) {
     add(comparison(metrics));
     const actions = box('line',
         button('+ Condition', '', () => { add(comparison(metrics)); update(); }),
-        button('+ Group', '', () => { add(group(metrics, update)); update(); }),
-        button('+ News', '', () => { add({ node: element('b', '', 'Fresh news'), read: () => ({ news: {} }) }); update(); }));
+        button('+ Group', '', () => { add(group(metrics, update)); update(); }));
     return {
         node: box('group stack', field('Match', mode), rows, actions),
         read() {
@@ -206,56 +191,78 @@ function group(metrics, update) {
     };
 }
 
-export async function builder(view, api, saved, cancel, busy) {
-    const message = status('Loading metrics…');
-    view.replaceChildren(message);
-    let metrics;
-    try {
-        ({ metrics } = await api.metrics());
-        if (!metrics.length) throw new Error('The metric catalog is empty.');
-    } catch (error) {
-        failure(message, error);
-        message.after(button('Retry', '', () => builder(view, api, saved, cancel, busy)));
-        return;
-    }
+export function builder(view, api, saved, cancel, busy) {
     const form = element('form', 'panel stack');
     const fields = element('fieldset', 'stack');
-    const name = input('e.g. Daily momentum');
+    const name = input('e.g. Price crosses 100');
     const mode = select([
-        ['', 'Auto · From conditions'],
+        ['stream', 'Realtime · Every tick'],
         ['daily', 'Daily · Closed candles'],
-        ['stream', 'Stream · Every tick'],
     ]);
+    const hint = element('p', 'muted');
+    const editor = box('stack');
     const preview = element('div', 'summary');
-    const symbols = symbolPicker(api, update);
-    const root = group(metrics, update);
-    root.node.prepend(symbols.node);
+    const message = status();
+    const submit = element('button', 'primary', 'Save rule');
+    const drafts = new Map();
+
     function update() {
+        const draft = drafts.get(mode.value);
+        if (!draft) return;
         try {
-            const instruments = [...symbols.chosen].join(', ');
-            preview.textContent = (instruments ? instruments + ' · ' : '') + describe(root.read());
+            const instruments = [...draft.symbols.chosen].join(', ');
+            preview.textContent = (instruments ? instruments + ' · ' : '') + describe(draft.root.read());
         } catch (error) {
             preview.textContent = error.message;
         }
     }
+
+    async function showMode() {
+        const selected = mode.value;
+        hint.textContent = selected === 'daily'
+            ? 'Price is the daily close. Indicators use closed 1day candles.'
+            : 'Price is the latest tick. Each new tick checks the rule.';
+        message.textContent = '';
+        preview.textContent = '';
+        submit.disabled = true;
+        if (!drafts.has(selected)) {
+            const loading = status('Loading metrics…');
+            editor.replaceChildren(loading);
+            try {
+                const { metrics } = await api.metrics(selected);
+                if (loading.parentNode !== editor) return;
+                if (!metrics.length) throw new Error('No metrics available for this mode.');
+                const symbols = symbolPicker(api, selected, update);
+                const root = group(metrics, update);
+                root.node.prepend(symbols.node);
+                drafts.set(selected, { symbols, root });
+            } catch (error) {
+                if (loading.parentNode !== editor) return;
+                failure(loading, error);
+                loading.after(button('Retry', '', showMode));
+                return;
+            }
+        }
+        editor.replaceChildren(drafts.get(selected).root.node);
+        submit.disabled = false;
+        update();
+    }
+
+    mode.onchange = showMode;
     form.oninput = form.onchange = update;
-    const submit = element('button', 'primary', 'Save rule');
-    message.textContent = '';
     fields.append(element('h1', '', 'New rule'), field('Rule name', name),
-        field('Evaluation mode', mode),
-        element('p', 'muted', 'Auto uses stream for price rules and daily for 1day indicators. Choose Daily to check prices at the close.'),
-        element('h2', '', 'Conditions'), element('p', 'muted', 'Each symbol is evaluated separately. Intraday indicators, fields and news can be saved but do not produce alerts yet.'),
-        root.node, element('b', '', 'Preview'), preview,
+        field('Evaluation mode', mode), hint, element('h2', '', 'Conditions'),
+        editor, element('b', '', 'Preview'), preview,
         box('line end', button('Cancel', '', cancel), submit));
     form.append(fields, message);
     form.onsubmit = async event => {
         event.preventDefault();
-        if (fields.disabled) return;
+        if (fields.disabled || submit.disabled) return;
+        const { symbols, root } = drafts.get(mode.value);
         try {
             if (!name.value.trim()) throw new Error('Enter a rule name.');
             if (!symbols.chosen.size) throw new Error('Select at least one instrument.');
-            const rule = { name: name.value.trim(), symbols: [...symbols.chosen], condition: root.read() };
-            if (mode.value) rule.mode = mode.value;
+            const rule = { mode: mode.value, name: name.value.trim(), symbols: [...symbols.chosen], condition: root.read() };
             fields.disabled = true;
             busy(true);
             message.className = 'muted';
@@ -270,6 +277,6 @@ export async function builder(view, api, saved, cancel, busy) {
         }
     };
     view.replaceChildren(form);
-    update();
+    showMode();
     name.focus();
 }

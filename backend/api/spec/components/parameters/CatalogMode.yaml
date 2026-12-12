@@ -1,0 +1,6 @@
+name: mode
+in: query
+description: Limit editor choices to the selected evaluation mode.
+schema:
+  $ref: ../schemas/rules/RuleMode.yaml
+example: daily

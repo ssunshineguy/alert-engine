@@ -58,6 +58,16 @@ func TestRejectInvalidInput(t *testing.T) {
 		{rules, strings.Replace(valid, `"price":{}`, `"indicator":{"name":"rsi","interval":"13min"}`, 1), 400, "interval"},
 		{rules, strings.Replace(valid, `["AAPL"]`, "[]", 1), 400, "symbols"},
 		{rules, `{"name":"a","symbols":["X"],"condition":{"any":[]}}`, 400, "any"},
+		{rules, strings.Replace(valid, "AAPL", "AAPL,MSFT", 1), 400, "commas"},
+		{rules, strings.Replace(valid, "AAPL", `AA\nPL`, 1), 400, "line breaks"},
+		{rules, strings.Replace(valid, "AAPL", strings.Repeat("x", 1025), 1), 400, "1024"},
+		{"/instruments?mode=bad", "", 400, "mode"},
+		{rules, `{"mode":"daily","name":"wrong","symbols":["AAPL"],"condition":{"left":{"indicator":{"name":"volume","interval":"1day"}},"op":"gt","right":{"value":1}}}`, 400, "candle fields"},
+		{"/metrics?mode=bad", "", 400, "mode"},
+		{rules, `{"mode":"daily","name":"wrong","symbols":["AAPL","EVAL:A"],"condition":{"left":{"price":{}},"op":"gt","right":{"value":1}}}`, 400, "EVAL:"},
+		{rules, `{"name":"wrong","symbols":["EVAL:A"],"condition":{"left":{"indicator":{"name":"sma","interval":"1day"}},"op":"gt","right":{"value":1}}}`, 400, "EVAL:"},
+		{rules, `{"mode":"daily","name":"wrong","symbols":["AAPL"],"condition":{"any":[{"news":{}}]}}`, 400, "Daily"},
+		{rules, `{"mode":"stream","name":"wrong","symbols":["AAPL"],"condition":{"left":{"indicator":{"name":"sma","interval":"1min"}},"op":"gt","right":{"value":1}}}`, 400, "Realtime"},
 		{"/instruments?limit=0", "", 400, "limit"},
 		{"/instruments?limit=101", "", 400, "limit"},
 		{"/instruments?q=" + strings.Repeat("a", 129), "", 400, "q"},
@@ -152,7 +162,7 @@ func TestAdmissionRejectsWhileBusy(t *testing.T) {
 }
 
 func TestCreateNestedRule(t *testing.T) {
-	const raw = `{"name":"precision","symbols":["EVAL:A","EUR/USD"],"condition":{"all":[{"any":[{"left":{"value":0.10000000000000001},"op":"gt","right":{"value":0.1}},{"left":{"indicator":{"name":"rsi","interval":"1day","time_period":14,"series_type":"close"}},"op":"lte","right":{"field":"earnings.earnings.0.value"}}]}]}}`
+	const raw = `{"name":"precision","symbols":["AAPL","EUR/USD"],"condition":{"all":[{"any":[{"left":{"value":0.10000000000000001},"op":"gt","right":{"value":0.1}},{"left":{"indicator":{"name":"rsi","interval":"1day","time_period":14,"series_type":"close"}},"op":"lte","right":{"field":"earnings.earnings.0.value"}}]}]}}`
 	called := false
 	h := newRouter(t, fakeStore{create: func(_ context.Context, login string, r webapi.Rule) (string, error) {
 		called = true

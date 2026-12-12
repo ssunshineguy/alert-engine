@@ -134,12 +134,12 @@ func (s store) dailyRules(ctx context.Context) (map[string][]dailyRule, error) {
 	result := make(map[string][]dailyRule)
 	err := s.query(ctx, "load_daily_rules", 0, func(ctx context.Context) (int64, error) {
 		rows, err := s.conn.Query(ctx, `
- SELECT r.id::text, r.create_dt, r.condition, coalesce(r.mode,''), x.symbol,
+ SELECT r.id::text, r.create_dt, r.condition, x.symbol,
         coalesce(to_char(s.date, 'YYYY-MM-DD'),''), coalesce(s.matched,false)
  FROM alert_engine.t_rule r
  CROSS JOIN LATERAL (SELECT DISTINCT unnest(r.symbols) AS symbol) x
  LEFT JOIN alert_engine.t_daily_state s ON s.rule_id=r.id AND s.symbol=x.symbol
- WHERE r.deleted_dt IS NULL AND (r.mode IS NULL OR r.mode='daily') AND x.symbol NOT LIKE 'EVAL:%'`)
+ WHERE r.deleted_dt IS NULL AND r.mode='daily' AND x.symbol NOT LIKE 'EVAL:%'`)
 		if err != nil {
 			return 0, err
 		}
@@ -148,17 +148,11 @@ func (s store) dailyRules(ctx context.Context) (map[string][]dailyRule, error) {
 		for rows.Next() {
 			var r dailyRule
 			var raw []byte
-			var mode, symbol string
-			if err := rows.Scan(&r.id, &r.created, &raw, &mode, &symbol, &r.last, &r.matched); err != nil {
+			var symbol string
+			if err := rows.Scan(&r.id, &r.created, &raw, &symbol, &r.last, &r.matched); err != nil {
 				return count, err
 			}
 			count++
-			if mode == "" {
-				mode, err = condition.ResolveMode(raw, "")
-				if err != nil || mode != "daily" {
-					continue
-				}
-			}
 			r.rule, err = condition.CompileDaily(raw)
 			if err != nil {
 				if !errors.Is(err, condition.ErrUnsupported) {
@@ -181,7 +175,7 @@ func (s store) commitDaily(ctx context.Context, symbol string, r dailyRule, date
  WITH active AS (
   SELECT id FROM alert_engine.t_rule
   WHERE id=$1::text::uuid AND deleted_dt IS NULL AND $2=ANY(symbols)
-   AND (mode IS NULL OR mode='daily') FOR NO KEY UPDATE
+   AND mode='daily' FOR NO KEY UPDATE
  ), advanced AS (
   INSERT INTO alert_engine.t_daily_state AS s (rule_id,symbol,date,matched)
   SELECT id,$2,$3::text::date,$4::boolean FROM active

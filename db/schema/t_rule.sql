@@ -15,6 +15,12 @@ CREATE TABLE alert_engine.t_rule (
     CONSTRAINT ck_rule_symbols CHECK (((cardinality(symbols) > 0) AND (array_ndims(symbols) = 1) AND (array_position(symbols, NULL::text) IS NULL) AND (array_position(symbols, ''::text) IS NULL)))
 );
 
+ALTER TABLE alert_engine.t_rule
+    ADD CONSTRAINT ck_rule_mode CHECK ((mode = ANY (ARRAY['daily'::text, 'stream'::text]))) NOT VALID;
+
+ALTER TABLE alert_engine.t_rule
+    ADD CONSTRAINT nn_rule_mode NOT NULL mode NOT VALID;
+
 ALTER TABLE ONLY alert_engine.t_rule
     ADD CONSTRAINT pk_rule_id PRIMARY KEY (id);
 

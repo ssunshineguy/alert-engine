@@ -55,16 +55,16 @@ func testLiveStream(t *testing.T, api workerAPI, address, passwordFile string, s
 
 	// Public cases S01–S05 use three instruments with positive prices.
 	sql(`INSERT INTO alert_engine.t_user(login) VALUES ('s01'),('s02'),('s03'),('s04'),('s05');
- INSERT INTO alert_engine.t_rule(user_id,name,symbols,condition)
- SELECT id,login,instruments,expr::jsonb FROM alert_engine.t_user JOIN (VALUES
+ INSERT INTO alert_engine.t_rule(user_id,mode,name,symbols,condition)
+ SELECT id,'stream',login,instruments,expr::jsonb FROM alert_engine.t_user JOIN (VALUES
  ('s01',ARRAY['BTC/USD'],'{"left":{"price":{}},"op":"gt","right":{"value":0}}'),
  ('s02',ARRAY['BTC/USD','EVAL:PAIR'],'{"left":{"price":{}},"op":"lt","right":{"value":0}}'),
  ('s03',ARRAY['BTC/USD'],'{"left":{"price":{}},"op":"crosses_above","right":{"value":0}}'),
  ('s04',ARRAY['ETH/USD'],'{"any":[{"left":{"price":{}},"op":"gt","right":{"value":0}},{"left":{"price":{}},"op":"lt","right":{"value":0}}]}'),
  ('s05',ARRAY['EUR/USD'],'{"left":{"price":{}},"op":"gt","right":{"value":0}}')
  ) v(login,instruments,expr) USING (login);
- INSERT INTO alert_engine.t_rule(user_id,name,symbols,condition)
- SELECT id,'daily',ARRAY['AAPL'],'{"left":{"indicator":{"name":"sma","interval":"1day","time_period":10}},"op":"gt","right":{"value":0}}'
+ INSERT INTO alert_engine.t_rule(user_id,mode,name,symbols,condition)
+ SELECT id,'daily','daily price',ARRAY['AAPL'],'{"left":{"price":{}},"op":"gt","right":{"value":0}}'
  FROM alert_engine.t_user WHERE login='s01';`)
 	symbols := []string{"BTC/USD", "ETH/USD", "EUR/USD"}
 	minute := time.Date(2026, 1, 1, 12, 34, 0, 0, time.UTC)
