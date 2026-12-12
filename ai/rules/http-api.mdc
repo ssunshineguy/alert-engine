@@ -1,10 +1,10 @@
 ---
 description: HTTP behavior for authentication, overload, timeouts and health
-globs: "**/*.go,**/api/**,backend/compose.yaml"
+globs: "**/*.go,**/api/**,compose.yaml"
 paths:
   - "**/*.go"
   - "**/api/**"
-  - backend/compose.yaml
+  - compose.yaml
 alwaysApply: false
 ---
 
