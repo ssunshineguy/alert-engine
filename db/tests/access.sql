@@ -23,7 +23,7 @@ BEGIN
         ASSERT NOT has_sequence_privilege(service, 'alert_engine.goose_db_version_id_seq', 'USAGE, SELECT, UPDATE');
         FOREACH app_table IN ARRAY ARRAY[
             'alert_engine.t_user', 'alert_engine.t_instrument', 'alert_engine.t_metric',
-            'alert_engine.t_rule', 'alert_engine.t_access_test'
+            'alert_engine.t_rule', 'alert_engine.t_daily_candle', 'alert_engine.t_access_test'
         ] LOOP
             FOREACH action IN ARRAY ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE'] LOOP
                 ASSERT has_table_privilege(service, app_table, action),
