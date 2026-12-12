@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -92,7 +93,7 @@ func (p *provider) fetch(ctx context.Context, symbol string, now time.Time, cuto
 	if strings.ContainsAny(symbol, ",\r\n") {
 		return nil, errPayload
 	}
-	q := url.Values{"symbol": {symbol}, "interval": {"1day"}, "outputsize": {"30"}, "end_date": {cutoff + "T23:59:59"}}
+	q := url.Values{"symbol": {symbol}, "interval": {"1day"}, "outputsize": {strconv.Itoa(candleWindow)}, "end_date": {cutoff + "T23:59:59"}}
 	data, err := p.get(ctx, "/time_series", q)
 	if err != nil {
 		return nil, err
@@ -113,7 +114,7 @@ func (p *provider) fetch(ctx context.Context, symbol string, now time.Time, cuto
 	if series.Code == 429 {
 		return nil, p.block(ctx)
 	}
-	if series.Status != "ok" || series.Meta.Interval != "1day" || !strings.EqualFold(series.Meta.Symbol, symbol) || len(series.Values) == 0 || len(series.Values) > 30 {
+	if series.Status != "ok" || series.Meta.Interval != "1day" || !strings.EqualFold(series.Meta.Symbol, symbol) || len(series.Values) == 0 || len(series.Values) > candleWindow {
 		return nil, errPayload
 	}
 	// For other exchanges only use completed local calendar days.

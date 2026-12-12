@@ -21,6 +21,9 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"alert-engine/backend/app/daily"
+	"alert-engine/backend/app/stream/condition"
 )
 
 func TestDailyRefresh(t *testing.T) {
@@ -88,15 +91,19 @@ func TestDailyRefresh(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
 		q := r.URL.Query()
-		if q.Get("symbol") != "BTC/USD" || q.Get("interval") != "1day" || q.Get("outputsize") != "30" || q.Get("end_date") != "2026-12-11T23:59:59" || r.Header.Get("Authorization") != "apikey fixture" {
+		if q.Get("symbol") != "BTC/USD" || q.Get("interval") != "1day" || q.Get("outputsize") != "31" || q.Get("end_date") != "2026-12-11T23:59:59" || r.Header.Get("Authorization") != "apikey fixture" {
 			t.Error("wrong request")
 		}
 		_, _ = fmt.Fprint(w, `{"status":"ok","meta":{"symbol":"BTC/USD","interval":"1day"},"values":[`)
-		for i := range 30 {
+		for i := range 31 {
 			if i > 0 {
 				_, _ = fmt.Fprint(w, ",")
 			}
-			_, _ = fmt.Fprintf(w, `{"datetime":"%s","open":"1","high":"2","low":"0","close":"0.10000000000000001"}`, time.Date(2026, 12, 11-i, 0, 0, 0, 0, time.UTC).Format(time.DateOnly))
+			price := "0.10000000000000001"
+			if i == 30 {
+				price = "0.1"
+			}
+			_, _ = fmt.Fprintf(w, `{"datetime":"%s","open":"1","high":"2","low":"0","close":"%s"}`, time.Date(2026, 12, 11-i, 0, 0, 0, 0, time.UTC).Format(time.DateOnly), price)
 		}
 		_, _ = fmt.Fprint(w, "]}")
 	}))
@@ -118,11 +125,23 @@ func TestDailyRefresh(t *testing.T) {
 	job.pending = nil
 	cycle()
 	var ok bool
-	err = conn.QueryRow(ctx, `SELECT count(*)=30 AND min(date)='2026-11-12' AND max(date)='2026-12-11'
- AND bool_and(close=0.10000000000000001 AND volume IS NULL)
+	err = conn.QueryRow(ctx, `SELECT count(*)=31 AND min(date)='2026-11-11' AND max(date)='2026-12-11'
+ AND bool_and(close=CASE WHEN date='2026-11-11' THEN 0.1 ELSE 0.10000000000000001 END AND volume IS NULL)
  AND bool_or(date='2026-12-10' AND indicators='{"rsi:14":42}'::jsonb) FROM alert_engine.t_daily_candle`).Scan(&ok)
 	if err != nil || !ok || calls.Load() != 1 {
 		t.Fatalf("invalid refresh: %v calls=%d", err, calls.Load())
+	}
+	cross, err := condition.CompileDaily([]byte(`{"left":{"price":{}},"op":"crosses_above","right":{"value":0.1}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	history, err := daily.Load(ctx, conn, "BTC/USD", "2026-12-11", 31, cross, "")
+	if err != nil || len(history) != 31 {
+		t.Fatalf("expected a full crossing window without a market key, got %d candles: %v", len(history), err)
+	}
+	firings, _ := daily.Evaluate(cross, history, 1, false)
+	if len(firings) != 1 || firings[0].Date != "2026-11-12" {
+		t.Fatalf("expected a crossing on the first day of the backtest, got %v", firings)
 	}
 	testDailyFiring(t, ctx, conn, job.log, cycle)
 	if calls.Load() != 1 {
