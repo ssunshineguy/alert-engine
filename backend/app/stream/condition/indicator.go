@@ -17,18 +17,53 @@ type Indicator struct {
 	Params map[string]string
 }
 
-// IndicatorOutputs lists known response fields with the default first, or nil for provider-defined outputs.
+// IndicatorOutputs lists Twelve Data values keys, default first.
+// Use response names, which can differ from /technical_indicators (e.g. stochrsi).
 func IndicatorOutputs(name string) []string {
 	name = strings.ToLower(name)
 	switch name {
-	case "macd":
-		return []string{"macd", "macd_signal", "macd_hist"}
+	case "aroon":
+		return []string{"aroon_down", "aroon_up"}
 	case "bbands":
 		return []string{"upper_band", "middle_band", "lower_band"}
-	case "sma", "ema", "rsi", "roc":
-		return []string{name}
+	case "heikinashicandles":
+		return []string{"heikinhighs", "heikinopens", "heikincloses", "heikinlows"}
+	case "ht_phasor":
+		return []string{"in_phase", "quadrature"}
+	case "ht_sine":
+		return []string{"ht_sine", "ht_leadsine"}
+	case "ichimoku":
+		return []string{"tenkan_sen", "kijun_sen", "senkou_span_a", "senkou_span_b", "chikou_span"}
+	case "keltner":
+		return []string{"upper_line", "middle_line", "lower_line"}
+	case "kst":
+		return []string{"kst", "kst_signal"}
+	case "macd", "macdext":
+		return []string{"macd", "macd_signal", "macd_hist"}
+	case "macd_slope":
+		return []string{"macd_slope", "macd_signal_slope", "macd_hist_slope"}
+	case "mama":
+		return []string{"mama", "fama"}
+	case "maxindex":
+		return []string{"maxidx"}
+	case "minindex":
+		return []string{"minidx"}
+	case "minmax":
+		return []string{"min", "max"}
+	case "minmaxindex":
+		return []string{"minidx", "maxidx"}
+	case "pivot_points_hl":
+		return []string{"pivot_point_h", "pivot_point_l"}
+	case "stoch":
+		return []string{"slow_k", "slow_d"}
+	case "stochf":
+		return []string{"fast_k", "fast_d"}
+	case "stochrsi":
+		return []string{"k", "d"}
+	case "supertrend_heikinashicandles":
+		return []string{"supertrend", "heikinhighs", "heikinopens", "heikincloses", "heikinlows"}
 	default:
-		return nil
+		return []string{name}
 	}
 }
 
@@ -37,7 +72,7 @@ func (i Indicator) Output() (string, bool) {
 	if output, ok := i.Params["output"]; ok {
 		return output, true
 	}
-	if outputs := IndicatorOutputs(i.Name); len(outputs) > 1 {
+	if outputs := IndicatorOutputs(i.Name); len(outputs) > 1 || outputs[0] != i.Name {
 		return outputs[0], true
 	}
 	return "", false
@@ -110,7 +145,7 @@ func (p *compiler) parseIndicator(value any) (operand, error) {
 	if raw, supplied := node["output"]; supplied {
 		output, _ := raw.(string)
 		outputs := IndicatorOutputs(name)
-		if len(outputs) > 0 && !slices.Contains(outputs, output) {
+		if !slices.Contains(outputs, output) {
 			return operand{}, errors.New("invalid indicator.output for " + name + " (expected " + strings.Join(outputs, ", ") + ")")
 		}
 		if strings.TrimSpace(output) == "" || output == "datetime" {

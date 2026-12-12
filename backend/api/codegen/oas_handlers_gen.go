@@ -153,14 +153,13 @@ func (s *Server) handleBacktestRuleRequest(args [2]string, argsEscaped bool, w h
 // instrument and metric catalogs are suggestions for the editor. A valid symbol or indicator can be
 // used without a catalog entry.
 //
-// Set mode to daily for closed candles or stream for realtime ticks. Explicit modes require executable
-// conditions. Both accept price and numbers. Only daily accepts 1day indicators. EVAL: symbols are
-// stream-only. If mode is omitted, the engine infers it and also permits saving intraday indicators,
-// fields and news without live evaluation.
+// Set mode to daily for closed candles or stream for realtime ticks. Omit mode to infer it from the
+// condition. Both modes accept prices and numbers. A 1day indicator selects daily. Price-only rules
+// default to stream. EVAL: symbols require stream.
 //
-// Use `all` for AND, `any` for OR, or a comparison with a left and a right operand. Both sides accept
-// constants, prices, indicators and fields. The examples cover a daily backtest, multiple symbols,
-// live ticks, earnings data and news.
+// Use `all` for AND, `any` for OR, or a comparison with a left and a right operand. Intraday
+// indicators, fields and news return HTTP 400 even in nested groups. The same checks apply with or
+// without mode.
 //
 // POST /users/{user_id}/rules
 func (s *Server) handleCreateRuleRequest(args [1]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
@@ -620,7 +619,7 @@ func (s *Server) handleListInstrumentsRequest(args [0]string, argsEscaped bool, 
 // indicator, use its code as `indicator.name` and send the values selected by the user alongside it.
 // The same definition can be used with different lookback periods. With mode=stream, only price is
 // available for realtime evaluation. With mode=daily, indicators are limited to the 1day interval.
-// Omit mode to include definitions that can only be saved.
+// Omit mode to list the full catalog, including unsupported intervals.
 //
 // GET /metrics
 func (s *Server) handleListMetricsRequest(args [0]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {

@@ -14,7 +14,7 @@ get:
     can be used with different lookback periods.
     With mode=stream, only price is available for realtime evaluation.
     With mode=daily, indicators are limited to the 1day interval.
-    Omit mode to include definitions that can only be saved.
+    Omit mode to list the full catalog, including unsupported intervals.
   responses:
     '200':
       description: Active metrics with the controls used to configure them.

@@ -328,8 +328,8 @@ func (s *Comparison) SetRight(val Operand) {
 	s.Right = val
 }
 
-// Choose one shape. Nest `all` and `any` recursively to combine conditions. Compare two operands or
-// watch for fresh news about the current symbol.
+// Choose one shape. Nest `all` and `any` recursively to combine conditions. Use comparisons for new
+// rules. News conditions are unsupported.
 // Ref: #/components/schemas/Condition
 type Condition struct {
 	OneOf ConditionSum
@@ -500,8 +500,8 @@ func (s *ErrorResponse) SetError(val string) {
 // Ref: #/components/schemas/FieldOperand
 type FieldOperand struct {
 	// Endpoint followed by a dotted JSON path. Numeric segments are zero-based array indices. Index 0
-	// selects the latest report. Rules with fields can be saved when mode is omitted but cannot produce
-	// alerts or run backtests yet.
+	// selects the latest report. Creating rules with fields returns HTTP 400 until fundamental data is
+	// supported.
 	Field string `json:"field"`
 }
 
@@ -517,18 +517,18 @@ func (s *FieldOperand) SetField(val string) {
 
 // Indicators use closed candles. Supply any indicator-specific Twelve Data parameters alongside `name`
 // and `interval`. Use `roc` for percentage change. Raw candle fields (open, high, low, close, volume)
-// are not indicator names. Use the price operand for the daily close. Unsupported intervals and
-// invalid output names for known indicators return HTTP 400 with a reason. For other indicators the
-// engine checks the selected line when it reads the provider response.
+// are not indicator names. Use the price operand for the daily close. Creating a rule with an intraday
+// interval or an invalid output name returns HTTP 400 with a reason.
 // Ref: #/components/schemas/Indicator
 type Indicator struct {
 	// Twelve Data indicator name. Only 1day indicators can produce alerts or run backtests.
 	Name string `json:"name"`
-	// Use 1day for daily rules or 1min, 5min and 1h for the stream.
+	// Only 1day is currently supported when creating rules.
 	Interval IndicatorInterval `json:"interval"`
 	// Select a line by its name in the market data response. For macd use macd (default), macd_signal or
-	// macd_hist. For bbands use upper_band (default), middle_band or lower_band. For sma, ema, rsi and
-	// roc, omit output or use the indicator name.
+	// macd_hist. For bbands use upper_band (default), middle_band or lower_band. For stoch use slow_k
+	// (default) or slow_d. See GET /metrics?mode=daily for available lines and defaults. For a single
+	// line, omit output or supply the response field name.
 	Output OptString `json:"output"`
 	// Lookback in candles for indicators with a period parameter.
 	TimePeriod      OptInt `json:"time_period"`
@@ -596,7 +596,7 @@ func (s *IndicatorAdditional) init() IndicatorAdditional {
 	return m
 }
 
-// Use 1day for daily rules or 1min, 5min and 1h for the stream.
+// Only 1day is currently supported when creating rules.
 type IndicatorInterval string
 
 const (
@@ -1226,8 +1226,8 @@ func (s *MetricParameters) init() MetricParameters {
 	return m
 }
 
-// A fresh news item for the current symbol. Rules with news can be saved when mode is omitted but
-// cannot produce alerts or run backtests yet.
+// A fresh news item for the current symbol. Creating rules with news returns HTTP 400 until news
+// evaluation is supported.
 // Ref: #/components/schemas/NewsCondition
 type NewsCondition struct {
 	News NewsConditionNews `json:"news"`
@@ -2008,11 +2008,9 @@ func (s *RuleListHeaders) SetResponse(val RuleList) {
 
 func (*RuleListHeaders) listRulesRes() {}
 
-// Evaluate on each tick (stream) or on closed daily candles (daily). Explicit stream supports prices
-// and constants. Explicit daily also supports 1day indicators. EVAL: symbols require stream. Omit mode
-// when creating a rule to infer it from the condition. Price-only rules default to stream. A 1day
-// indicator, field or news requires daily. Intraday indicators require stream. Mixing both clocks is
-// invalid. Lists include the resolved mode.
+// Evaluate on each tick (stream) or on closed daily candles (daily). Both modes support prices and
+// constants. Only daily accepts 1day indicators. EVAL: symbols require stream. If omitted, mode
+// defaults to stream unless the condition uses a 1day indicator. Lists include the resolved mode.
 // Ref: #/components/schemas/RuleMode
 type RuleMode string
 

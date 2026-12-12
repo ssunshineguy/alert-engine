@@ -69,9 +69,7 @@ func metricParameters(code string, raw []byte) (api.MetricParameters, error) {
 	}
 	result := make(api.MetricParameters, len(fields)+1)
 	outputs := condition.IndicatorOutputs(code)
-	if len(outputs) > 0 {
-		delete(fields, "output")
-	}
+	delete(fields, "output")
 	if len(outputs) > 1 {
 		result["output"] = api.MetricParameter{
 			Type: api.MetricParameterTypeSelect, Label: api.NewOptString("Output"),

@@ -27,18 +27,23 @@ func testOutputs(t *testing.T, a testAPI, sql func(string) string) {
 	if problem := create("macd", "1min", `"upper_band"`, 400); !strings.Contains(problem, "macd_signal") {
 		t.Fatal("missing line options", problem)
 	}
+	if problem := create("stoch", "1day", `"not_a_line"`, 400); !strings.Contains(problem, "slow_k, slow_d") {
+		t.Fatal("missing STOCH line options", problem)
+	}
 	if a.request(t, "GET", rules, "", 200) != `{"rules":[]}` {
 		t.Fatal("invalid output saved")
 	}
 	sql(`INSERT INTO alert_engine.t_daily_candle(symbol,date,open,high,low,close,indicators)
  VALUES ('LINE/USD',(now() AT TIME ZONE 'UTC')::date-1,1,1,1,1,
- '{"bbands":0,"bbands?output=upper_band":0.10000000000000001,"bbands?output=middle_band":0,"macd?output=macd":0,"macd?output=macd_signal":1}');`)
+ '{"bbands":0,"bbands?output=upper_band":0.10000000000000001,"bbands?output=middle_band":0,"macd?output=macd":0,"macd?output=macd_signal":1,"stoch?output=slow_k":1,"stoch?output=slow_d":0}');`)
 	for _, tc := range []struct{ name, output, expected string }{
 		{"bbands", "", "0.10000000000000001"},
 		{"bbands", `"upper_band"`, "0.10000000000000001"},
 		{"bbands", `"middle_band"`, ""},
 		{"macd", "", ""},
 		{"macd", `"macd_signal"`, "1"},
+		{"stoch", "", "1"},
+		{"stoch", `"slow_d"`, ""},
 	} {
 		body := create(tc.name, "1day", tc.output, 201)
 		var created struct {

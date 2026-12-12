@@ -194,6 +194,13 @@ func TestWebAPI(t *testing.T) {
 		}
 		const raw = `{"symbols":["AAPL","EUR/USD"],"name":"test","condition":{"all":[{"any":[{"left":{"price":{}},"op":"gte","right":{"value":0.10000000000000001}},{"left":{"indicator":{"name":"rsi","interval":"1day","time_period":14,"series_type":"close"}},"op":"lt","right":{"value":0}}]}]}}`
 		a.request(t, "POST", rules, strings.Replace(raw, "1day", "2min", 1), 400)
+		for _, unsupported := range []string{
+			strings.Replace(raw, "1day", "5min", 1),
+			strings.Replace(raw, `"value":0}`, `"field":"earnings.earnings.0.eps_actual"}`, 1),
+			strings.Replace(raw, `"any":[`, `"any":[{"news":{}},`, 1),
+		} {
+			a.request(t, "POST", rules, unsupported, 400)
+		}
 		mixed := strings.Replace(raw, `"price":{}`, `"indicator":{"name":"sma","interval":"5min"}`, 1)
 		for _, prefix := range []string{"", `"mode":"daily",`, `"mode":"stream",`} {
 			if got := a.request(t, "POST", rules, "{"+prefix+mixed[1:], 400); !strings.Contains(got, "mix") {
@@ -201,7 +208,7 @@ func TestWebAPI(t *testing.T) {
 			}
 		}
 		if got := a.request(t, "GET", rules, "", 200); got != `{"rules":[]}` {
-			t.Fatal("mixed rule was persisted")
+			t.Fatal("unsupported rule was persisted")
 		}
 		res := a.request(t, "POST", rules, raw, 201)
 		var created struct {

@@ -7,4 +7,4 @@ content:
     schema:
       $ref: ../schemas/common/ErrorResponse.yaml
     example:
-      error: "condition.left.indicator.interval must be one of 1day, 1min, 5min or 1h."
+      error: "invalid indicator.output for stoch (expected slow_k, slow_d)"

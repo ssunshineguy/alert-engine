@@ -68,6 +68,9 @@ func TestRejectInvalidInput(t *testing.T) {
 		{rules, `{"name":"wrong","symbols":["EVAL:A"],"condition":{"left":{"indicator":{"name":"sma","interval":"1day"}},"op":"gt","right":{"value":1}}}`, 400, "EVAL:"},
 		{rules, `{"mode":"daily","name":"wrong","symbols":["AAPL"],"condition":{"any":[{"news":{}}]}}`, 400, "Daily"},
 		{rules, `{"mode":"stream","name":"wrong","symbols":["AAPL"],"condition":{"left":{"indicator":{"name":"sma","interval":"1min"}},"op":"gt","right":{"value":1}}}`, 400, "Realtime"},
+		{rules, strings.Replace(valid, `"price":{}`, `"indicator":{"name":"sma","interval":"1min"}`, 1), 400, "indicator"},
+		{rules, strings.Replace(valid, `"value":1`, `"field":"earnings.earnings.0.value"`, 1), 400, "field"},
+		{rules, `{"name":"wrong","symbols":["AAPL"],"condition":{"any":[{"news":{}}]}}`, 400, "news"},
 		{"/instruments?limit=0", "", 400, "limit"},
 		{"/instruments?limit=101", "", 400, "limit"},
 		{"/instruments?q=" + strings.Repeat("a", 129), "", 400, "q"},
@@ -162,7 +165,7 @@ func TestAdmissionRejectsWhileBusy(t *testing.T) {
 }
 
 func TestCreateNestedRule(t *testing.T) {
-	const raw = `{"name":"precision","symbols":["AAPL","EUR/USD"],"condition":{"all":[{"any":[{"left":{"value":0.10000000000000001},"op":"gt","right":{"value":0.1}},{"left":{"indicator":{"name":"rsi","interval":"1day","time_period":14,"series_type":"close"}},"op":"lte","right":{"field":"earnings.earnings.0.value"}}]}]}}`
+	const raw = `{"name":"precision","symbols":["AAPL","EUR/USD"],"condition":{"all":[{"any":[{"left":{"value":0.10000000000000001},"op":"gt","right":{"value":0.1}},{"left":{"indicator":{"name":"rsi","interval":"1day","time_period":14,"series_type":"close"}},"op":"lte","right":{"value":40}}]}]}}`
 	called := false
 	h := newRouter(t, fakeStore{create: func(_ context.Context, login string, r webapi.Rule) (string, error) {
 		called = true
