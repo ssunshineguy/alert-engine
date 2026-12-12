@@ -102,7 +102,7 @@ func (s store) save(ctx context.Context, symbol string, series []candle) error {
 	if err != nil {
 		return err
 	}
-	return s.query(ctx, "save_daily_candles", 2, func(ctx context.Context) (int64, error) {
+	return s.query(ctx, "save_daily_candles", 3, func(ctx context.Context) (int64, error) {
 		tag, err := s.conn.Exec(ctx, `
  WITH incoming AS (
  SELECT * FROM jsonb_to_recordset($2::jsonb) AS b(datetime date,open numeric,high numeric,low numeric,close numeric,volume numeric)
@@ -111,7 +111,7 @@ func (s store) save(ctx context.Context, symbol string, series []candle) error {
  ), keep AS (
  SELECT datetime AS date FROM incoming
  UNION SELECT date FROM alert_engine.t_daily_candle WHERE symbol=$1
- ORDER BY date DESC LIMIT 30
+ ORDER BY date DESC LIMIT $3
  ), expired AS (
  DELETE FROM alert_engine.t_daily_candle WHERE symbol=$1 AND date NOT IN (SELECT date FROM keep)
  )
@@ -120,7 +120,7 @@ func (s store) save(ctx context.Context, symbol string, series []candle) error {
  ON CONFLICT(symbol,date) DO UPDATE SET open=excluded.open, high=excluded.high, low=excluded.low,
  close=excluded.close, volume=excluded.volume
  WHERE (old.open,old.high,old.low,old.close,old.volume) IS DISTINCT FROM
- (excluded.open,excluded.high,excluded.low,excluded.close,excluded.volume)`, symbol, data)
+ (excluded.open,excluded.high,excluded.low,excluded.close,excluded.volume)`, symbol, data, candleWindow)
 		return tag.RowsAffected(), err
 	})
 }

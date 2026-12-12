@@ -12,6 +12,9 @@ import (
 	"alert-engine/backend/app/daily"
 )
 
+// A 30-day backtest needs the preceding close to detect a crossing on day one.
+const candleWindow = 31
+
 type instrument struct {
 	symbol, kind string
 	dates        []string
@@ -119,7 +122,7 @@ func (j *refresh) cycle(ctx context.Context, cfg *pgx.ConnConfig, now time.Time)
 }
 
 func (j *refresh) update(ctx context.Context, db store, i *instrument, now time.Time, date string) (bool, error) {
-	if len(i.dates) == 30 && i.dates[len(i.dates)-1] >= date {
+	if len(i.dates) == candleWindow && i.dates[len(i.dates)-1] >= date {
 		return false, nil
 	}
 	if r := j.pending[i.symbol]; r.date == date && now.Before(r.after) {
@@ -140,8 +143,8 @@ func (j *refresh) update(ctx context.Context, db store, i *instrument, now time.
 	}
 	slices.Sort(i.dates)
 	i.dates = slices.Compact(i.dates)
-	if len(i.dates) > 30 {
-		i.dates = i.dates[len(i.dates)-30:]
+	if len(i.dates) > candleWindow {
+		i.dates = i.dates[len(i.dates)-candleWindow:]
 	}
 	return true, nil
 }
