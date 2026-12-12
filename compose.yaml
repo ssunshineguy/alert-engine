@@ -1,0 +1,61 @@
+name: alert-engine
+
+services:
+  postgres:
+    image: postgres:19.0-alpine@sha256:5486f5ec5895b1865a92723024e364ed90d09f3def5380251a0523df50608baa
+    environment:
+      POSTGRES_DB: alert_engine
+      POSTGRES_USER: alert_engine
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+    secrets:
+      - postgres_password
+      - migrator_password
+      - api_password
+      - rules_worker_password
+    ports:
+      - "127.0.0.1:${PG_HOST_PORT:-15433}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql
+      - ./db/init/roles.sh:/docker-entrypoint-initdb.d/01-roles.sh:ro
+      - ./db/init/schema.sql:/docker-entrypoint-initdb.d/02-schema.sql:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "alert_engine", "-d", "alert_engine"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+      start_period: 5s
+
+  migrate:
+    build:
+      context: .
+      dockerfile: backend/build/Dockerfile
+    environment:
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGDATABASE: alert_engine
+      PGUSER: migrator
+      PGSSLMODE: disable
+      PGPASSWORD_FILE: /run/secrets/migrator_password
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    secrets:
+      - migrator_password
+    depends_on:
+      postgres:
+        condition: service_healthy
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    restart: "no"
+
+secrets:
+  postgres_password:
+    file: ${DB_SECRET_DIR:-./.local/db}/postgres
+  migrator_password:
+    file: ${DB_SECRET_DIR:-./.local/db}/migrator
+  api_password:
+    file: ${DB_SECRET_DIR:-./.local/db}/api
+  rules_worker_password:
+    file: ${DB_SECRET_DIR:-./.local/db}/rules_worker
+
+volumes:
+  pgdata:

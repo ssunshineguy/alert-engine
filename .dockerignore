@@ -1,0 +1,8 @@
+**
+!go.mod
+!go.sum
+!backend/build/Dockerfile
+!backend/cmd/migrate/*.go
+!db/*.go
+!db/init/service_privileges.sql
+!db/migrations/*.sql
