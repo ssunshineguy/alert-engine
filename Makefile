@@ -15,7 +15,7 @@ export DB_SECRET_DIR ?= $(CURDIR)/.local/db
 
 up: check-daily-key
 	@bash backend/scripts/db-secrets.sh
-	$(COMPOSE) up --detach --build --wait --wait-timeout 90 daily-cron rules-worker api frontend
+	$(COMPOSE) up --detach --build --wait --wait-timeout 90 news-worker daily-cron rules-worker api frontend
 
 frontend-up:
 	@bash backend/scripts/db-secrets.sh
@@ -59,7 +59,11 @@ daily-cron: check-daily-key
 
 export WORKER_UID ?= $(shell id -u)
 
-.PHONY: rules-worker test-worker
+.PHONY: rules-worker news-worker test-worker
+news-worker: check-daily-key
+	@bash backend/scripts/db-secrets.sh
+	$(COMPOSE) up --detach --build --wait --wait-timeout 60 news-worker
+
 rules-worker: check-daily-key
 	@bash backend/scripts/db-secrets.sh
 	$(COMPOSE) up --detach --build --wait --wait-timeout 60 rules-worker

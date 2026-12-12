@@ -11,7 +11,9 @@ function observations(alerts, live) {
         const times = live
             ? ['Detected ' + timestamp(alert.detected_at), 'Triggered ' + timestamp(alert.triggered_at)]
             : ['Candle date ' + alert.triggered_at];
-        const values = Object.entries(alert.values).map(([k, v]) => element('code', '', k + ' = ' + describeValue(v)));
+        const values = alert.values.news_id
+            ? [box('stack', element('strong', '', alert.values.title), element('small', 'muted', alert.values.source))]
+            : Object.entries(alert.values).map(([k, v]) => element('code', '', k + ' = ' + describeValue(v)));
         const item = box('record', element('strong', '', alert.symbol),
             box('stack', ...times.map(time => element('small', 'muted', time))), box('line', ...values));
         if (live) item.append(element('small', 'muted', 'Rule ' + alert.rule_id));

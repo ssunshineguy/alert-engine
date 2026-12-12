@@ -15,7 +15,7 @@ properties:
     type: string
     format: date-time
     description: |
-      UTC time of WebSocket receipt, evaluation tick timestamp or daily candle close.
+      UTC time of WebSocket receipt, evaluation tick timestamp, daily candle close or press release publication.
       The minute reported by the WebSocket provider identifies the candle.
   detected_at:
     type: string

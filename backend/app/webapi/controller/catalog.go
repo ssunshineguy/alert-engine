@@ -36,7 +36,7 @@ func (h handler) ListMetrics(ctx context.Context, p api.ListMetricsParams) (api.
 	}
 	items := make([]api.Metric, 0, len(records))
 	for _, r := range records {
-		if p.Mode.Value == api.RuleModeStream && r.Code != "price" {
+		if p.Mode.Value == api.RuleModeNews || (p.Mode.Value == api.RuleModeStream && r.Code != "price") {
 			continue
 		}
 		if p.Mode.Value == api.RuleModeDaily && condition.IsCandleField(r.Code) {

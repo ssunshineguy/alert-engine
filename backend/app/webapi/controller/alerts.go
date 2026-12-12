@@ -13,12 +13,12 @@ import (
 // ogen's date-time encoder uses RFC3339 without fractions. Preserve subsecond
 // event times and detection cursors with the standard time.Time JSON encoder.
 type alert struct {
-	ID          string                 `json:"alert_id"`
-	RuleID      string                 `json:"rule_id"`
-	Symbol      string                 `json:"symbol"`
-	TriggeredAt time.Time              `json:"triggered_at"`
-	DetectedAt  time.Time              `json:"detected_at"`
-	Values      map[string]api.Decimal `json:"values"`
+	ID          string         `json:"alert_id"`
+	RuleID      string         `json:"rule_id"`
+	Symbol      string         `json:"symbol"`
+	TriggeredAt time.Time      `json:"triggered_at"`
+	DetectedAt  time.Time      `json:"detected_at"`
+	Values      map[string]any `json:"values"`
 }
 
 func (h handler) alerts(w http.ResponseWriter, r *http.Request, login string) {
@@ -40,11 +40,15 @@ func (h handler) alerts(w http.ResponseWriter, r *http.Request, login string) {
 	}
 	alerts := make([]alert, len(rows))
 	for i, row := range rows {
-		values := make(map[string]api.Decimal, len(row.Indicators)+1)
+		values := make(map[string]any, len(row.Indicators)+1)
 		for name, value := range row.Indicators {
 			values[name] = api.Decimal(value)
 		}
-		values["price"] = api.Decimal(row.Price)
+		if row.NewsID != "" {
+			values["news_id"], values["title"], values["source"] = row.NewsID, row.Title, row.Source
+		} else {
+			values["price"] = api.Decimal(row.Price)
+		}
 		alerts[i] = alert{
 			ID: row.ID, RuleID: row.RuleID, Symbol: row.Symbol,
 			TriggeredAt: row.TriggeredAt.UTC(), DetectedAt: row.DetectedAt.UTC(),

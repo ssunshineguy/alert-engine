@@ -148,7 +148,7 @@ func (s *Store) Instruments(ctx context.Context, query string, limit int, mode s
 	const active = `
  SELECT symbol,name,type FROM alert_engine.t_instrument WHERE is_active
  AND ($1::text = '' OR (octet_length(symbol) <= 1024 AND symbol !~ '[,\r\n]'))
- AND ($1 <> 'daily' OR NOT starts_with(symbol, 'EVAL:'))`
+ AND ($1 NOT IN ('daily','news') OR NOT starts_with(symbol, 'EVAL:'))`
 	if query == "" {
 		return list[webapi.Instrument](ctx, s, "list_instruments", active+`
  ORDER BY symbol LIMIT nullif($2::integer,0)`, mode, limit)
@@ -173,16 +173,24 @@ func (s *Store) ListAlerts(ctx context.Context, login string, since time.Time) (
 	var result []webapi.Alert
 	err := s.run(ctx, "list_alerts", 2, func(ctx context.Context) (int64, error) {
 		rows, err := s.pool.Query(ctx, `
- SELECT a.id::text, a.rule_id::text, a.symbol, a.triggered_dt, a.triggered_extra_ns, a.detected_dt, a.price::text, a.indicators
- FROM alert_engine.t_alert a JOIN alert_engine.t_rule r ON r.id=a.rule_id
- JOIN alert_engine.t_user u ON u.id=r.user_id
- WHERE u.login=$1 AND a.detected_dt >= $2 ORDER BY a.detected_dt,a.id`, login, since)
+ WITH owned AS (
+   SELECT r.id FROM alert_engine.t_rule r JOIN alert_engine.t_user u ON u.id=r.user_id WHERE u.login=$1
+ )
+ SELECT a.id::text AS alert_id, a.rule_id::text, a.symbol, a.triggered_dt, a.triggered_extra_ns,
+        a.detected_dt, a.price::text, a.indicators, '', '', ''
+ FROM alert_engine.t_alert a JOIN owned r ON r.id=a.rule_id WHERE a.detected_dt >= $2
+ UNION ALL
+ SELECT a.id::text, a.rule_id::text, a.symbol, n.published_dt, 0::smallint,
+        a.detected_dt, '0', NULL, n.external_id, n.title, n.source
+ FROM alert_engine.t_news_alert a JOIN owned r ON r.id=a.rule_id
+ JOIN alert_engine.t_news n ON n.id=a.news_id WHERE a.detected_dt >= $2
+ ORDER BY detected_dt,alert_id`, login, since)
 		if err != nil {
 			return 0, err
 		}
 		var a webapi.Alert
 		var ns int
-		_, err = pgx.ForEachRow(rows, []any{&a.ID, &a.RuleID, &a.Symbol, &a.TriggeredAt, &ns, &a.DetectedAt, &a.Price, &a.Indicators}, func() error {
+		_, err = pgx.ForEachRow(rows, []any{&a.ID, &a.RuleID, &a.Symbol, &a.TriggeredAt, &ns, &a.DetectedAt, &a.Price, &a.Indicators, &a.NewsID, &a.Title, &a.Source}, func() error {
 			a.TriggeredAt = a.TriggeredAt.UTC().Add(time.Duration(ns))
 			a.DetectedAt = a.DetectedAt.UTC()
 			result = append(result, a)

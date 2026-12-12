@@ -26,7 +26,13 @@ function symbolPicker(api, mode, update) {
             chip.setAttribute('aria-label', 'Remove ' + symbol);
             return chip;
         }));
+        const ticker = search.value.trim().toUpperCase();
         const matches = instruments.filter(item => !chosen.has(item.symbol));
+        if (mode !== 'stream' && /^[A-Z0-9][A-Z0-9.-]{0,30}$/.test(ticker)
+            && !chosen.has(ticker) && !instruments.some(item => item.symbol === ticker)) {
+            matches.push({ symbol: ticker, name: 'Use this ticker', type: 'Outside catalog' });
+            message.textContent = 'Check the ticker before saving. Data coverage varies.';
+        }
         results.replaceChildren(...matches.map(({ symbol, name, type }) => {
             const item = button('', 'instrument', () => {
                 chosen.add(symbol);
@@ -103,7 +109,7 @@ function symbolPicker(api, mode, update) {
 }
 
 function operand(metrics, side) {
-    const choices = metrics.map(m => [m.code, m.code === 'price' ? m.name : m.code.toUpperCase() + ' · ' + m.name]);
+    const choices = metrics.map(m => [m.code, ['price', ':field'].includes(m.code) ? m.name : m.code.toUpperCase() + ' · ' + m.name]);
     choices.push([':value', 'Number']);
     const kind = select(choices, side === 'Right' ? ':value' : metrics.find(m => m.code === 'price')?.code);
     const params = box('params');
@@ -113,6 +119,32 @@ function operand(metrics, side) {
         const code = kind.value;
         if (code === 'price') {
             read = () => ({ price: {} });
+            return;
+        }
+        if (code === ':field') {
+            const paths = [
+                ['statistics.valuations_metrics.trailing_pe', 'Trailing P/E'],
+                ['earnings.earnings.0.surprise_prc', 'Latest earnings surprise (%)'],
+                ['earnings.earnings.0.eps_actual', 'Latest actual EPS'],
+                ['earnings.earnings.0.eps_estimate', 'Latest estimated EPS'],
+                ['income_statement.income_statement.1.sales', 'Previous report sales'],
+                ['', 'Custom field…'],
+            ];
+            const preset = select(paths);
+            const custom = input('e.g. balance_sheet.balance_sheet.0.total_assets');
+            function showPath() {
+                params.replaceChildren(field('Fundamental metric', preset),
+                    preset.value ? element('code', 'muted', preset.value) : field('Field path', custom));
+            }
+            preset.onchange = showPath;
+            showPath();
+            read = () => {
+                const path = preset.value || custom.value.trim();
+                if (!/^[a-z][a-z0-9_]{0,63}(\.[^.\s]+)+$/.test(path)) {
+                    throw new Error('Enter an endpoint and a dotted path, e.g. earnings.earnings.0.eps_actual.');
+                }
+                return { field: path };
+            };
             return;
         }
         if (code === ':value') {
@@ -198,6 +230,7 @@ export function builder(view, api, saved, cancel, busy) {
     const mode = select([
         ['stream', 'Realtime · Every tick'],
         ['daily', 'Daily · Closed candles'],
+        ['news', 'News · Press releases'],
     ]);
     const hint = element('p', 'muted');
     const editor = box('stack');
@@ -219,18 +252,28 @@ export function builder(view, api, saved, cancel, busy) {
 
     async function showMode() {
         const selected = mode.value;
-        hint.textContent = selected === 'daily'
-            ? 'Price is the daily close. Indicators use closed 1day candles.'
+        hint.textContent = selected === 'news'
+            ? 'One alert per new press release, even if several symbols match. Checked every 10 minutes.'
+            : selected === 'daily'
+            ? 'Prices and indicators use closed daily candles. Backtests use the same current fundamentals on every day.'
             : 'Price is the latest tick. Each new tick checks the rule.';
         message.textContent = '';
         preview.textContent = '';
         submit.disabled = true;
+        if (selected === 'news' && !drafts.has(selected)) {
+            const symbols = symbolPicker(api, selected, update);
+            drafts.set(selected, { symbols, root: { node: symbols.node, read: () => ({ news: {} }) } });
+        }
         if (!drafts.has(selected)) {
             const loading = status('Loading metrics…');
             editor.replaceChildren(loading);
             try {
-                const { metrics } = await api.metrics(selected);
+                const metrics = [...(await api.metrics(selected)).metrics];
                 if (loading.parentNode !== editor) return;
+                if (selected === 'daily') {
+                    if (!metrics.some(m => m.code === 'price')) metrics.unshift({ code: 'price', name: 'Close price' });
+                    metrics.push({ code: ':field', name: 'Fundamental field' });
+                }
                 if (!metrics.length) throw new Error('No metrics available for this mode.');
                 const symbols = symbolPicker(api, selected, update);
                 const root = group(metrics, update);

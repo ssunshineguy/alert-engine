@@ -32,7 +32,8 @@ func WithLogger(ctx context.Context, logger *slog.Logger) context.Context {
 	return context.WithValue(ctx, loggerKey{}, logger)
 }
 
-func query(ctx context.Context, name string, n int, run func(context.Context) (int64, error)) error {
+// Query runs a market storage operation with a deadline and structured logging.
+func Query(ctx context.Context, name string, n int, run func(context.Context) (int64, error)) error {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	start := time.Now()
@@ -64,7 +65,7 @@ func query(ctx context.Context, name string, n int, run func(context.Context) (i
 
 // Reserve charges an API request against the same minute as the scheduler.
 func Reserve(ctx context.Context, conn Database) error {
-	return query(ctx, "reserve_market_credit", 0, func(ctx context.Context) (int64, error) {
+	return Query(ctx, "reserve_market_credit", 0, func(ctx context.Context) (int64, error) {
 		tag, err := conn.Exec(ctx, `
  INSERT INTO alert_engine.t_market_budget AS budget(id,minute_dt,used)
  VALUES(1,date_trunc('minute',clock_timestamp()),1)
@@ -81,7 +82,7 @@ func Reserve(ctx context.Context, conn Database) error {
 
 // Block shares a provider 429 across the scheduler and all API instances.
 func Block(ctx context.Context, conn Database) error {
-	return query(ctx, "block_market_requests", 0, func(ctx context.Context) (int64, error) {
+	return Query(ctx, "block_market_requests", 0, func(ctx context.Context) (int64, error) {
 		tag, err := conn.Exec(ctx, `INSERT INTO alert_engine.t_market_budget(id,minute_dt,used)
  VALUES(1,date_trunc('minute',clock_timestamp()),610)
  ON CONFLICT(id) DO UPDATE SET minute_dt=excluded.minute_dt,used=610`)
@@ -91,7 +92,7 @@ func Block(ctx context.Context, conn Database) error {
 
 func instrumentKind(ctx context.Context, db Database, symbol string) (string, error) {
 	var kind string
-	err := query(ctx, "get_instrument_kind", 1, func(ctx context.Context) (int64, error) {
+	err := Query(ctx, "get_instrument_kind", 1, func(ctx context.Context) (int64, error) {
 		err := db.QueryRow(ctx, `SELECT type FROM alert_engine.t_instrument WHERE symbol=$1`, symbol).Scan(&kind)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return 0, nil
@@ -103,7 +104,7 @@ func instrumentKind(ctx context.Context, db Database, symbol string) (string, er
 
 func storedCandles(ctx context.Context, conn Database, symbol, cutoff string, size int) ([]Day, error) {
 	var result []Day
-	err := query(ctx, "list_closed_candles", 3, func(ctx context.Context) (int64, error) {
+	err := Query(ctx, "list_closed_candles", 3, func(ctx context.Context) (int64, error) {
 		rows, err := conn.Query(ctx, `SELECT to_char(date,'YYYY-MM-DD'),close::text,indicators
  FROM alert_engine.t_daily_candle WHERE symbol=$1 AND date<=$2::text::date ORDER BY date DESC LIMIT $3`, symbol, cutoff, size)
 		if err != nil {
@@ -130,7 +131,7 @@ type observations map[string]decimal.Decimal
 // Keep only observations belonging to retained candles. Merge in SQL so
 // concurrent backtests cannot replace other indicator keys.
 func saveIndicator(ctx context.Context, conn Database, symbol, key string, values observations) error {
-	return query(ctx, "save_daily_indicator", 3, func(ctx context.Context) (int64, error) {
+	return Query(ctx, "save_daily_indicator", 3, func(ctx context.Context) (int64, error) {
 		tag, err := conn.Exec(ctx, `UPDATE alert_engine.t_daily_candle AS c
  SET indicators=c.indicators || jsonb_build_object($2::text, v.value)
  FROM jsonb_each($3::jsonb) AS v

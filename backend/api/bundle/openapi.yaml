@@ -11,6 +11,8 @@ info:
     when it becomes true for a symbol. It can fire again after becoming false.
     Each symbol has independent state, including across restarts.
 
+    News rules check press releases every 10 minutes and fire once per document across all selected symbols.
+
     **Choose a clock.** A backtest uses closed trading days and returns dates.
     A saved alert records both the event time and the time the engine detected it.
     Use the latter for the inclusive `since` filter.
@@ -35,7 +37,7 @@ tags:
   - name: Backtests
     description: Evaluate a saved rule against closed daily candles.
   - name: Alerts
-    description: Read stream and daily firings by detection time.
+    description: Read stream, daily and news firings by detection time.
   - name: Evaluation
     description: Submit ordered ticks to the same evaluation pipeline as the live feed.
   - name: Catalogs
@@ -109,12 +111,12 @@ paths:
 
         Set mode to daily for closed candles or stream for realtime ticks.
         Omit mode to infer it from the condition. Both modes accept prices and
-        numbers. A 1day indicator selects daily. Price-only rules default to
+        numbers. A field or 1day indicator selects daily. Price-only rules default to
         stream. EVAL: symbols require stream.
 
         Use `all` for AND, `any` for OR, or a comparison with a left and a
-        right operand. Intraday indicators, fields and news return HTTP 400
-        even in nested groups. The same checks apply with or without mode.
+        right operand. Intraday indicators return HTTP 400. Fields require daily mode.
+        Use {"news": {}} alone for news mode. Nested news returns HTTP 400. The same checks apply with or without mode.
       requestBody:
         required: true
         content:
@@ -122,6 +124,35 @@ paths:
             schema:
               $ref: '#/components/schemas/RuleCreate'
             examples:
+              fundamentals:
+                summary: Latest positive earnings surprise with a low trailing P/E
+                value:
+                  name: Earnings and valuation
+                  mode: daily
+                  symbols:
+                    - AAPL
+                  condition:
+                    all:
+                      - left:
+                          field: earnings.earnings.0.surprise_prc
+                        op: gt
+                        right:
+                          value: 0
+                      - left:
+                          field: statistics.valuations_metrics.trailing_pe
+                        op: lt
+                        right:
+                          value: 20
+              news:
+                summary: One alert per new press release
+                value:
+                  name: Company news
+                  mode: news
+                  symbols:
+                    - AAPL
+                    - MSFT
+                  condition:
+                    news: {}
               daily:
                 summary: Daily momentum with nested AND and OR
                 value:
@@ -349,8 +380,10 @@ paths:
         date, use the close for price and use earlier observations for crossings.
         Only firings inside the window appear in the response.
 
-        Use price in either mode and indicators with interval 1day. Intraday
-        indicators, fields, news and EVAL: symbols cannot be backtested.
+        Use price, indicators with interval 1day and fundamental fields.
+        Each field uses one current snapshot (cached for up to 24 hours)
+        throughout the window. Values include available fields by their full path.
+        Intraday indicators, news and EVAL: symbols cannot be backtested.
         Backtests leave live rule state and alert history unchanged.
 
         The example shows the daily momentum rule over the 30 AAPL trading
@@ -399,11 +432,12 @@ paths:
       operationId: listAlerts
       tags:
         - Alerts
-      summary: List stream and daily alerts
+      summary: List stream, daily and news alerts
       description: |
         Return this user's saved firings with `detected_at >= since`, oldest
         detection first. An event may have happened earlier than the filter time.
-        Daily alerts include the close price and observed indicators in values.
+        News alerts include news_id, title and source in values. The first matching symbol is shown.
+        Daily alerts include the close price and observed indicators and fields in values.
         The result includes committed evaluation ticks. A user with no matching
         alerts receives an empty array.
       responses:
@@ -519,8 +553,8 @@ paths:
         use `?q=AA&limit=30` to search active symbols and names. Exact symbol
         matches come first, followed by symbol prefixes and other matches.
         Without parameters the response includes all active instruments.
-        Market symbols can be used in either mode. Daily excludes EVAL: symbols.
-        Both modes exclude malformed market symbols before ranking and limiting.
+        Market symbols can be used in any mode. Daily and news exclude EVAL: symbols.
+        All modes exclude malformed market symbols before ranking and limiting.
       responses:
         '200':
           description: Instruments available in the rule editor.
@@ -567,6 +601,7 @@ paths:
         can be used with different lookback periods.
         With mode=stream, only price is available for realtime evaluation.
         With mode=daily, indicators are limited to the 1day interval.
+        With mode=news, the list is empty because a press release needs no metric.
         Omit mode to list the full catalog, including unsupported intervals.
       responses:
         '200':
@@ -692,12 +727,13 @@ components:
       enum:
         - stream
         - daily
+        - news
       description: |
         Evaluate on each tick (stream) or on closed daily candles (daily).
-        Both modes support prices and constants. Only daily accepts 1day
-        indicators. EVAL: symbols require stream. If omitted, mode defaults
-        to stream unless the condition uses a 1day indicator. Lists include
-        the resolved mode.
+        News mode checks press releases every 10 minutes and is inferred from {news: {}}.
+        Both price modes support prices and constants. Only daily accepts 1day
+        indicators and fundamental fields. EVAL: symbols require stream. Price-only rules default
+        to stream. Fields and 1day indicators imply daily. Lists include the resolved mode.
     PriceOperand:
       title: PriceOperand
       type: object
@@ -793,11 +829,15 @@ components:
         field:
           type: string
           minLength: 1
-          pattern: ^[^.\s]+(\.[^.\s]+)+$
+          pattern: ^[a-z][a-z0-9_]{0,63}(\.[^.\s]+)+$
           description: |
             Endpoint followed by a dotted JSON path. Numeric segments are zero-based
-            array indices. Index 0 selects the latest report. Creating rules with
-            fields returns HTTP 400 until fundamental data is supported.
+            array indices. Index 0 selects the latest report. Daily rules use the
+            current snapshot for every backtest day. Missing or nonnumeric fields
+            make their comparison false. The endpoint must be a single public data
+            resource, excluding api_usage. The whole path is limited to 1024 bytes.
+            An outer key matching the endpoint can be omitted if the next key
+            is absent at the root, as in statistics.valuations_metrics.trailing_pe.
           example: earnings.earnings.0.surprise_prc
     Operand:
       title: Operand
@@ -845,7 +885,7 @@ components:
       type: object
       description: |
         Choose one shape. Nest `all` and `any` recursively to combine conditions.
-        Use comparisons for new rules. News conditions are unsupported.
+        Use news only as a standalone condition.
       oneOf:
         - $ref: '#/components/schemas/Comparison'
         - $ref: '#/components/schemas/AllCondition'
@@ -880,8 +920,8 @@ components:
     NewsCondition:
       title: NewsCondition
       description: |
-        A fresh news item for the current symbol. Creating rules with news
-        returns HTTP 400 until news evaluation is supported.
+        One alert per rule and distinct press release published after creation,
+        even when several selected symbols match. Use only at the root.
       type: object
       additionalProperties: false
       required:
@@ -1010,7 +1050,7 @@ components:
           type: string
           format: date-time
           description: |
-            UTC time of WebSocket receipt, evaluation tick timestamp or daily candle close.
+            UTC time of WebSocket receipt, evaluation tick timestamp, daily candle close or press release publication.
             The minute reported by the WebSocket provider identifies the candle.
         detected_at:
           type: string

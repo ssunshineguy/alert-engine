@@ -16,7 +16,7 @@ CREATE TABLE alert_engine.t_rule (
 );
 
 ALTER TABLE alert_engine.t_rule
-    ADD CONSTRAINT ck_rule_mode CHECK ((mode = ANY (ARRAY['daily'::text, 'stream'::text]))) NOT VALID;
+    ADD CONSTRAINT ck_rule_mode CHECK ((mode = ANY (ARRAY['daily'::text, 'stream'::text, 'news'::text]))) NOT VALID;
 
 ALTER TABLE alert_engine.t_rule
     ADD CONSTRAINT nn_rule_mode NOT NULL mode NOT VALID;

@@ -48,15 +48,20 @@ export function ruleDetails(rule, api, onBack, onDeleted, busy) {
     });
     const panel = element('article', 'panel stack rule-detail');
     panel.append(element('h1', '', rule.name), element('small', 'muted', 'Rule ID · ' + rule.rule_id),
-        element('strong', '', rule.mode === 'daily' ? 'Daily · On closed candles' : 'Realtime · On each tick'),
+        element('strong', '', rule.mode === 'news' ? 'Press releases · Every 10 minutes' : rule.mode === 'daily' ? 'Daily · On closed candles' : 'Realtime · On each tick'),
         element('h2', '', 'Instruments'),
         box('line', ...rule.symbols.map(symbol => element('code', 'chip', symbol))),
         element('h2', '', 'Conditions'), conditionTree(rule.condition));
+    if (rule.mode === 'news') {
+        panel.append(element('p', 'muted', 'One alert per publication across all selected instruments. Only releases published after creation qualify.'));
+        panel.append(box('line end', message, remove));
+        return box('stack', box('line', back), panel);
+    }
     panel.append(element('h2', '', 'Daily backtest'));
     if (canBacktest(rule)) {
-        panel.append(element('p', 'muted', 'Tests closed daily candles for each symbol without changing alert history.'), history(api, rule));
+        panel.append(element('p', 'muted', 'Tests closed daily candles without changing alert history. Fundamental fields use current values throughout the window.'), history(api, rule));
     } else {
-        panel.append(element('p', 'muted', 'Backtests require market symbols and conditions using prices, numbers or 1day indicators.'));
+        panel.append(element('p', 'muted', 'Backtests require market symbols and conditions using prices, numbers, fundamental fields or 1day indicators.'));
     }
     panel.append(box('line end', message, remove));
     return box('stack', box('line', back), panel);

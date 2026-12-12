@@ -132,7 +132,7 @@ func TestMissingDefaultOutput(t *testing.T) {
 func TestQueryLogging(t *testing.T) {
 	var buf bytes.Buffer
 	ctx := WithLogger(t.Context(), slog.New(slog.NewJSONHandler(&buf, nil)).With("request_id", "job-test"))
-	err := query(ctx, "lookup", 2, func(context.Context) (int64, error) {
+	err := Query(ctx, "lookup", 2, func(context.Context) (int64, error) {
 		return 0, &pgconn.PgError{Code: "57014", Message: "private"}
 	})
 	if err == nil || strings.Count(buf.String(), `"request_id":"job-test"`) != 2 || !strings.Contains(buf.String(), `"sqlstate":"57014"`) || strings.Contains(buf.String(), "private") {

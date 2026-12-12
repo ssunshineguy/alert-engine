@@ -106,17 +106,22 @@ func (h handler) CreateRule(ctx context.Context, req *api.RuleCreate, p api.Crea
 	if err != nil {
 		return reject(err.Error())
 	}
-	if mode == "daily" {
+	if mode != "stream" {
 		for _, symbol := range symbols {
 			if strings.HasPrefix(symbol, "EVAL:") {
-				return reject("EVAL: symbols require stream mode. Choose market symbols for daily rules.")
+				return reject("EVAL: symbols require stream mode. Choose market symbols for daily or news rules.")
 			}
 		}
+	}
+	switch mode {
+	case "daily":
 		if _, err := condition.CompileDaily(raw); err != nil {
-			return reject("Daily rules do not support field or news. Use prices, numbers or 1day indicators.")
+			return reject("Daily rules do not support news. Use prices, numbers, fields or 1day indicators.")
 		}
-	} else if _, err := condition.Compile(raw); err != nil {
-		return reject("Realtime (stream) rules do not support intraday indicators. Use prices or numbers.")
+	case "stream":
+		if _, err := condition.Compile(raw); err != nil {
+			return reject("Realtime (stream) rules do not support intraday indicators. Use prices or numbers.")
+		}
 	}
 	id, err := h.store.CreateRule(ctx, string(p.UserID), webapi.Rule{
 		Name: string(req.Name), Symbols: symbols, Condition: raw, Mode: mode,
