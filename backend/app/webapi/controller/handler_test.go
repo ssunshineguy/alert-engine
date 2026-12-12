@@ -63,7 +63,7 @@ func TestRejectInvalidInput(t *testing.T) {
 		{"/instruments?q=" + strings.Repeat("a", 129), "", 400, "q"},
 		{"/instruments?limit=abc", "", 400, "limit"},
 		{"/health/ready", "", 404, "Route"},
-		{"/users/alice/alerts?since=2026-12-01T00:00:00Z", "", 501, "not implemented"},
+		{"/users/alice/rules/id/backtest?days=30", "", 501, "not implemented"},
 		{"/eval/ticks", `{"ticks":[]}`, 401, "bearer"},
 	}
 	for _, tc := range cases {

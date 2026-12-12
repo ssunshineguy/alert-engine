@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/ogen-go/ogen/ogenerrors"
 	"github.com/shopspring/decimal"
@@ -19,6 +20,7 @@ type Store interface {
 	Login(context.Context, string) error
 	CreateRule(context.Context, string, webapi.Rule) (string, error)
 	ListRules(context.Context, string) ([]webapi.Rule, error)
+	ListAlerts(context.Context, string, time.Time) ([]webapi.Alert, error)
 	DeleteRule(context.Context, string, string) (bool, error)
 	Instruments(context.Context, string, int) ([]webapi.Instrument, error)
 	Metrics(context.Context) ([]webapi.Metric, error)
@@ -43,7 +45,14 @@ func New(store Store, logger *slog.Logger) (http.Handler, error) {
 	if err != nil {
 		return nil, err
 	}
-	return requests(router, logger, 32), nil
+	routes := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if route, ok := router.FindPath(r.Method, r.URL); ok && route.Name() == api.ListAlertsOperation {
+			h.alerts(w, r, route.Args()[0])
+			return
+		}
+		router.ServeHTTP(w, r)
+	})
+	return requests(routes, logger, 32), nil
 }
 
 // HandleEvalBearer denies tick submission until the evaluation worker is connected.

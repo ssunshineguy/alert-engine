@@ -151,3 +151,31 @@ func (s *Store) Metrics(ctx context.Context) ([]webapi.Metric, error) {
 	return list[webapi.Metric](ctx, s, "list_metrics", `
  SELECT code,name,parameters FROM alert_engine.t_metric WHERE is_active ORDER BY code`)
 }
+
+// ListAlerts includes historical firings even after a rule has been removed.
+func (s *Store) ListAlerts(ctx context.Context, login string, since time.Time) ([]webapi.Alert, error) {
+	if since.Nanosecond()%1000 != 0 {
+		since = since.Truncate(time.Microsecond).Add(time.Microsecond)
+	}
+	var result []webapi.Alert
+	err := s.run(ctx, "list_alerts", 2, func(ctx context.Context) (int64, error) {
+		rows, err := s.pool.Query(ctx, `
+ SELECT a.id::text, a.rule_id::text, a.symbol, a.triggered_dt, a.triggered_extra_ns, a.detected_dt, a.price::text
+ FROM alert_engine.t_alert a JOIN alert_engine.t_rule r ON r.id=a.rule_id
+ JOIN alert_engine.t_user u ON u.id=r.user_id
+ WHERE u.login=$1 AND a.detected_dt >= $2 ORDER BY a.detected_dt,a.id`, login, since)
+		if err != nil {
+			return 0, err
+		}
+		var a webapi.Alert
+		var ns int
+		_, err = pgx.ForEachRow(rows, []any{&a.ID, &a.RuleID, &a.Symbol, &a.TriggeredAt, &ns, &a.DetectedAt, &a.Price}, func() error {
+			a.TriggeredAt = a.TriggeredAt.UTC().Add(time.Duration(ns))
+			a.DetectedAt = a.DetectedAt.UTC()
+			result = append(result, a)
+			return nil
+		})
+		return int64(len(result)), err
+	})
+	return result, err
+}

@@ -1,4 +1,4 @@
-// Package controller serves evaluation ticks and live alert history.
+// Package controller accepts authenticated evaluation ticks for the rules worker.
 package controller
 
 import (
@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"os"
 	"strings"
-	"time"
 
 	"github.com/ogen-go/ogen/ogenerrors"
 	"github.com/ogen-go/ogen/validate"
@@ -19,10 +18,9 @@ import (
 	"alert-engine/backend/app/stream"
 )
 
-// Store commits a batch before Process returns and scopes alerts to the supplied login.
+// Store commits a batch before Process returns.
 type Store interface {
 	Process(context.Context, []stream.Tick) error
-	Alerts(context.Context, string, time.Time) ([]stream.Alert, error)
 }
 
 type handler struct {
@@ -31,7 +29,7 @@ type handler struct {
 	token string
 }
 
-// New mounts only the two stream operations from the shared contract.
+// New exposes only the tick submission operation from the shared contract.
 func New(store Store, token string, logger *slog.Logger) (http.Handler, error) {
 	if strings.TrimSpace(token) == "" {
 		return nil, errors.New("evaluation token required")
@@ -45,7 +43,6 @@ func New(store Store, token string, logger *slog.Logger) (http.Handler, error) {
 	}
 	mux := http.NewServeMux()
 	mux.Handle("POST /eval/ticks", router)
-	mux.HandleFunc("GET /users/{user_id}/alerts", h.alerts)
 	return requests(mux, logger, 32), nil
 }
 
@@ -111,43 +108,4 @@ func classify(err error) (int, string) {
 	default:
 		return 503, unavailable
 	}
-}
-
-// ogen's date-time encoder uses RFC3339 without fractions. Preserve subsecond
-// event times and detection cursors with the standard time.Time JSON encoder.
-type alert struct {
-	ID          string                 `json:"alert_id"`
-	RuleID      string                 `json:"rule_id"`
-	Symbol      string                 `json:"symbol"`
-	TriggeredAt time.Time              `json:"triggered_at"`
-	DetectedAt  time.Time              `json:"detected_at"`
-	Values      map[string]api.Decimal `json:"values"`
-}
-
-func (h handler) alerts(w http.ResponseWriter, r *http.Request) {
-	login := r.PathValue("user_id")
-	if api.Login(login).Validate() != nil || strings.TrimSpace(login) == "" || strings.ContainsRune(login, 0) {
-		fail(r.Context(), w, 400, "user_id must be a nonblank login.")
-		return
-	}
-	query := r.URL.Query()
-	since, err := time.Parse(time.RFC3339, query.Get("since"))
-	if err != nil || len(query["since"]) != 1 {
-		fail(r.Context(), w, 400, "Supply one since parameter with an RFC 3339 timestamp.")
-		return
-	}
-	rows, err := h.store.Alerts(r.Context(), login, since.UTC())
-	if err != nil {
-		fail(r.Context(), w, 503, unavailable)
-		return
-	}
-	alerts := make([]alert, len(rows))
-	for i, row := range rows {
-		alerts[i] = alert{
-			ID: row.ID, RuleID: row.RuleID, Symbol: row.Symbol,
-			TriggeredAt: row.TriggeredAt.UTC(), DetectedAt: row.DetectedAt.UTC(),
-			Values: map[string]api.Decimal{"price": api.Decimal(row.Price)},
-		}
-	}
-	writeJSON(r.Context(), w, 200, map[string][]alert{"alerts": alerts})
 }

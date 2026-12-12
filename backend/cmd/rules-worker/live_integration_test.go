@@ -25,9 +25,9 @@ import (
 	"alert-engine/backend/app/stream/worker"
 )
 
-func testLiveStream(t *testing.T, parent context.Context, address, passwordFile string, sql func(string)) {
+func testLiveStream(t *testing.T, api workerAPI, address, passwordFile string, sql func(string)) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(parent, 15*time.Second)
+	ctx, cancel := context.WithTimeout(api.ctx, 15*time.Second)
 	defer cancel()
 	host, port, err := net.SplitHostPort(address)
 	if err != nil || host != "127.0.0.1" {
@@ -93,15 +93,13 @@ func testLiveStream(t *testing.T, parent context.Context, address, passwordFile 
 	}))
 	defer provider.Close()
 	engine := worker.Worker{Store: store, Now: time.Now}
-	token := rand.Text()
-	handler, err := controller.New(engine, token, slog.Default())
+	handler, err := controller.New(engine, api.token, slog.Default())
 	if err != nil {
 		t.Fatal(err)
 	}
 	srv := httptest.NewServer(handler)
 	defer srv.Close()
-	api := workerAPI{ctx: parent, baseURL: srv.URL, client: srv.Client(), token: token}
-	api.client.Timeout = 5 * time.Second
+	api.workerURL = srv.URL
 	client := feed.Client{URL: "ws" + strings.TrimPrefix(provider.URL, "http"), Key: rand.Text()}
 	received := 0
 	err = client.Run(ctx, store.Symbols, func(ctx context.Context, ticks []stream.Tick) error {
@@ -125,7 +123,7 @@ func testLiveStream(t *testing.T, parent context.Context, address, passwordFile 
 	api.checkAlerts(t, "s04", since, first(symbols[1]))
 	api.checkAlerts(t, "s05", since, first(symbols[2]))
 	second := testTick{symbols[0], "10", time.Unix(1700000002, 0)}
-	if err := api.submit(token, 200, second); err != nil {
+	if err := api.submit(api.token, 200, second); err != nil {
 		t.Fatal(err)
 	}
 	api.checkAlerts(t, "s01", since, first(symbols[0]))
