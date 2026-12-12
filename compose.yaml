@@ -47,7 +47,35 @@ services:
       - no-new-privileges:true
     restart: "no"
 
+  daily-cron:
+    build:
+      context: .
+      dockerfile: backend/build/Dockerfile
+      target: daily-cron
+    user: "${DAILY_CRON_UID:-65532}:65532"
+    environment:
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGDATABASE: alert_engine
+      PGUSER: rules_worker
+      PGSSLMODE: disable
+      PGPASSWORD_FILE: /run/secrets/rules_worker_password
+      TWELVE_DATA_KEY_FILE: /run/secrets/twelve_data_key
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    secrets:
+      - rules_worker_password
+      - twelve_data_key
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+
 secrets:
+  twelve_data_key:
+    file: ${TWELVE_DATA_KEY_FILE:-${HOME}/.tokens/twelwedata}
   postgres_password:
     file: ${DB_SECRET_DIR:-./.local/db}/postgres
   migrator_password:

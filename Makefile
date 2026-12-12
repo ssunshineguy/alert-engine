@@ -13,7 +13,7 @@ export DB_SECRET_DIR ?= $(CURDIR)/.local/db
 
 .PHONY: up db-up db-migrate migrate psql down test-db
 
-up: db-migrate
+up: daily-cron
 
 db-up:
 	@bash backend/scripts/db-secrets.sh
@@ -34,12 +34,14 @@ down:
 test-db:
 	go test -mod=readonly -tags=integration -count=1 -timeout=4m -v ./backend/cmd/migrate ./backend/cmd/daily-cron
 
+export TWELVE_DATA_KEY_FILE ?= $(HOME)/.tokens/twelwedata
+export DAILY_CRON_UID ?= $(shell id -u)
+
 .PHONY: daily-cron
-daily-cron: db-migrate
-	PGHOST=127.0.0.1 PGPORT=$${PG_HOST_PORT:-15433} PGDATABASE=alert_engine PGUSER=rules_worker \
-	PGSSLMODE=disable PGPASSWORD_FILE="$(DB_SECRET_DIR)/rules_worker" \
-	TWELVE_DATA_KEY_FILE="$${TWELVE_DATA_KEY_FILE:-$$HOME/.tokens/twelwedata}" \
-	go run -mod=readonly ./backend/cmd/daily-cron
+daily-cron:
+	@test -f "$(TWELVE_DATA_KEY_FILE)" && test -r "$(TWELVE_DATA_KEY_FILE)" && test -s "$(TWELVE_DATA_KEY_FILE)" || { echo "Set TWELVE_DATA_KEY_FILE to a readable, non-empty key file" >&2; exit 1; }
+	@bash backend/scripts/db-secrets.sh
+	$(COMPOSE) up --detach --build --wait --wait-timeout 60 daily-cron
 
 REDOCLY_VERSION := 2.78.0
 REDOCLY_CONFIG := backend/build/openapi/redocly.yaml

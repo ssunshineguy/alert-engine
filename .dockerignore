@@ -3,6 +3,7 @@
 !go.sum
 !backend/build/Dockerfile
 !backend/cmd/migrate/*.go
+!backend/cmd/daily-cron/*.go
 !db/*.go
 !db/init/service_privileges.sql
 !db/migrations/*.sql
