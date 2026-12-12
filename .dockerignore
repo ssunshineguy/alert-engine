@@ -4,6 +4,7 @@
 !backend/build/Dockerfile
 !backend/cmd/migrate/*.go
 !backend/cmd/daily-cron/*.go
+!backend/cmd/rules-worker/*.go
 !db/*.go
 !db/init/service_privileges.sql
 !db/migrations/*.sql

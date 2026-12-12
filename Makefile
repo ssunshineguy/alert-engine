@@ -51,6 +51,18 @@ daily-cron: check-daily-key
 	@bash backend/scripts/db-secrets.sh
 	$(COMPOSE) up --detach --build --wait --wait-timeout 60 daily-cron
 
+export EVAL_TOKEN_FILE ?= $(HOME)/.tokens/alert-engine-eval
+export WORKER_UID ?= $(shell id -u)
+
+.PHONY: rules-worker test-worker
+rules-worker: check-daily-key
+	@test -f "$(EVAL_TOKEN_FILE)" && test -r "$(EVAL_TOKEN_FILE)" && test -s "$(EVAL_TOKEN_FILE)" || { echo "Set EVAL_TOKEN_FILE to a readable, non-empty token file" >&2; exit 1; }
+	@bash backend/scripts/db-secrets.sh
+	$(COMPOSE) up --detach --build --wait --wait-timeout 60 rules-worker
+
+test-worker:
+	go test -race -mod=readonly -tags=integration -count=1 -timeout=5m ./backend/app/stream/... ./backend/cmd/rules-worker
+
 REDOCLY_VERSION := 2.78.0
 REDOCLY_CONFIG := backend/build/openapi/redocly.yaml
 OPENAPI_BUNDLE := backend/api/bundle/openapi.yaml

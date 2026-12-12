@@ -14,6 +14,19 @@ COPY --from=cron-build /out/daily-cron /daily-cron
 USER 65532:65532
 ENTRYPOINT ["/daily-cron"]
 
+FROM base AS worker-build
+COPY backend/api/codegen/ ./backend/api/codegen/
+COPY backend/app/stream/ ./backend/app/stream/
+COPY backend/cmd/rules-worker/ ./backend/cmd/rules-worker/
+RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 go build -mod=readonly -trimpath -o /out/rules-worker ./backend/cmd/rules-worker
+
+FROM scratch AS rules-worker
+COPY --from=worker-build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+COPY --from=worker-build /out/rules-worker /rules-worker
+USER 65532:65532
+ENTRYPOINT ["/rules-worker"]
+
 FROM base AS build
 COPY backend/cmd/migrate/ ./backend/cmd/migrate/
 COPY db/ ./db/
