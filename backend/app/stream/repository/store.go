@@ -1,4 +1,4 @@
-// Package repository serializes concurrent writers on PostgreSQL symbol rows.
+// Package repository persists stream checkpoints together with the alerts they produced.
 package repository
 
 import (
@@ -6,8 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"slices"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -15,8 +13,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"alert-engine/backend/app/stream"
-	"alert-engine/backend/app/stream/condition"
-	"alert-engine/backend/app/stream/worker"
 )
 
 // Store borrows the pool owned by the worker command.
@@ -89,48 +85,4 @@ func (s Store) Ready(ctx context.Context) error {
 		var one int
 		return 1, s.Pool.QueryRow(ctx, "SELECT 1").Scan(&one)
 	})
-}
-
-func rules(ctx context.Context, q querier, symbols []string, add func(string, worker.Rule)) error {
-	return scan(ctx, q, "select_stream_rules", `
- SELECT id::text,symbols,condition FROM alert_engine.t_rule
- WHERE deleted_dt IS NULL AND mode='stream'
- AND ($1::text[] IS NULL OR symbols && $1)
- ORDER BY id`, []any{symbols}, func(rows pgx.Rows) error {
-		var id string
-		var names []string
-		var raw []byte
-		if err := rows.Scan(&id, &names, &raw); err != nil {
-			return err
-		}
-		compiled, err := condition.Compile(raw)
-		if errors.Is(err, condition.ErrUnsupported) {
-			return nil
-		}
-		if err != nil {
-			stream.Logger(ctx).Warn("skipped invalid stored price rule")
-			return nil
-		}
-		slices.Sort(names)
-		for _, symbol := range slices.Compact(names) {
-			add(symbol, worker.Rule{ID: id, Condition: compiled})
-		}
-		return nil
-	})
-}
-
-// Symbols excludes synthetic instruments and rules that require non-price data.
-func (s Store) Symbols(ctx context.Context) ([]string, error) {
-	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
-	defer cancel()
-	var result []string
-	seen := map[string]bool{}
-	err := rules(ctx, s.Pool, nil, func(symbol string, _ worker.Rule) {
-		if !seen[symbol] && !strings.HasPrefix(symbol, "EVAL:") {
-			seen[symbol] = true
-			result = append(result, symbol)
-		}
-	})
-	slices.Sort(result)
-	return result, err
 }

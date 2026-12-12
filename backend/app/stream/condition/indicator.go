@@ -11,7 +11,7 @@ import (
 	"strings"
 )
 
-// Indicator identifies a daily series independently of symbol and date range.
+// Indicator identifies a series independently of symbol and date range.
 type Indicator struct {
 	Name   string
 	Params map[string]string
@@ -90,7 +90,7 @@ func (i Indicator) Key() string {
 	return i.Name + "?" + values.Encode()
 }
 
-// Indicators returns distinct daily series in first-use order.
+// Indicators returns distinct series in first-use order.
 func (c *Condition) Indicators() []Indicator {
 	out := make([]Indicator, len(c.indicators))
 	for n, i := range c.indicators {
@@ -111,9 +111,6 @@ func IsCandleField(name string) bool {
 }
 
 func (p *compiler) parseIndicator(value any) (operand, error) {
-	if p.target == "stream" {
-		return operand{}, ErrUnsupported
-	}
 	node, _ := value.(map[string]any)
 	name, _ := node["name"].(string)
 	if !identifier.MatchString(name) {
@@ -130,6 +127,9 @@ func (p *compiler) parseIndicator(value any) (operand, error) {
 	mode := "stream"
 	switch interval {
 	case "1day":
+		if p.target == "stream" {
+			return operand{}, ErrUnsupported
+		}
 		mode = "daily"
 	case "1min", "5min", "1h":
 		if p.target == "daily" {
@@ -165,6 +165,11 @@ func (p *compiler) parseIndicator(value any) (operand, error) {
 		}
 		i.Params[key] = v
 	}
+	if mode == "stream" {
+		if err := i.configureStream(interval, node); err != nil {
+			return operand{}, err
+		}
+	}
 	key := i.Key()
 	if p.seen == nil {
 		p.seen = make(map[string]bool)
@@ -173,7 +178,7 @@ func (p *compiler) parseIndicator(value any) (operand, error) {
 		p.indicators = append(p.indicators, i)
 		p.seen[key] = true
 	}
-	return operand{key: key}, nil
+	return operand{key: key, interval: i.Params["interval"]}, nil
 }
 
 func parameter(key string, raw any) (string, error) {

@@ -37,6 +37,7 @@ type operand struct {
 	field    string
 	constant *decimal.Decimal
 	key      string
+	interval string
 }
 
 type compiler struct {
@@ -67,7 +68,7 @@ func ResolveMode(raw []byte, requested string) (string, error) {
 	}
 	if p.required != "" {
 		if requested != "" && requested != p.required {
-			return "", errors.New("stream mode accepts prices and numbers. The daily mode accepts 1day indicators and fundamental fields. Intraday indicators and nested news are unsupported")
+			return "", errors.New("use daily mode for 1day indicators and fundamental fields. Intraday indicators require stream mode")
 		}
 		return p.required, nil
 	}
@@ -77,7 +78,7 @@ func ResolveMode(raw []byte, requested string) (string, error) {
 	return requested, nil
 }
 
-// Compile accepts only rules that can be evaluated on tick prices alone.
+// Compile prepares a stream rule for ticks and closed intraday candles.
 func Compile(raw []byte) (*Condition, error) {
 	p := compiler{target: "stream"}
 	return p.parse(raw)
@@ -207,7 +208,7 @@ func (p *compiler) parseOperand(value any) (operand, error) {
 // Fields returns unique fundamental paths in the order used by the rule.
 func (c *Condition) Fields() []string { return slices.Clone(c.fields) }
 
-// Observation aligns the price and indicator values by symbol and candle date.
+// Observation pairs one price with indicator values and fundamental fields for a symbol.
 type Observation struct {
 	Price      decimal.Decimal
 	Indicators map[string]decimal.Decimal
@@ -257,26 +258,31 @@ func (c *Condition) Match(current decimal.Decimal, previous *decimal.Decimal) bo
 	if previous != nil {
 		prev = &Observation{Price: *previous}
 	}
-	return c.match(Observation{Price: current}, prev)
+	return c.match(Observation{Price: current}, prev, nil)
 }
 
 // MatchDaily treats comparisons with missing observations as false.
 func (c *Condition) MatchDaily(now Observation, previous *Observation) bool {
-	return c.match(now, previous)
+	return c.match(now, previous, nil)
 }
 
-func (c *Condition) match(current Observation, previous *Observation) bool {
+// MatchStream checks crossings led by an indicator only when its interval closes.
+func (c *Condition) MatchStream(now Observation, previous *Observation, closed func(interval string) bool) bool {
+	return c.match(now, previous, closed)
+}
+
+func (c *Condition) match(current Observation, previous *Observation, closed func(string) bool) bool {
 	switch c.op {
 	case "all":
 		for _, child := range c.children {
-			if !child.match(current, previous) {
+			if !child.match(current, previous, closed) {
 				return false
 			}
 		}
 		return true
 	case "any":
 		for _, child := range c.children {
-			if child.match(current, previous) {
+			if child.match(current, previous, closed) {
 				return true
 			}
 		}
@@ -296,7 +302,7 @@ func (c *Condition) match(current Observation, previous *Observation) bool {
 	case "lte":
 		return cmp <= 0
 	case "crosses_above", "crosses_below":
-		if previous == nil {
+		if previous == nil || c.left.interval != "" && (closed == nil || !closed(c.left.interval)) {
 			return false
 		}
 		before, ok := c.compare(*previous)

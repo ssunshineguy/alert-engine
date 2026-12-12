@@ -50,7 +50,7 @@ func run(ctx context.Context, args []string) int {
 	}
 	cfg.ConnConfig.Password = password
 	cfg.ConnConfig.ConnectTimeout = 3 * time.Second
-	cfg.MaxConns = 10
+	cfg.MaxConns = 9 // One separate connection listens for committed rule changes.
 	cfg.MaxConnIdleTime = 5 * time.Minute
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
@@ -63,15 +63,54 @@ func run(ctx context.Context, args []string) int {
 		addr = "127.0.0.1:18085"
 	}
 	store := repository.Store{Pool: pool}
-	engine := worker.Worker{Store: store, Now: time.Now}
+	loader := repository.NewLoader(store)
+	// Stop admission first, then let the symbol queues drain before closing the pool.
+	work, cancelWork := context.WithCancelCause(context.WithoutCancel(ctx))
+	defer cancelWork(context.Canceled)
+	engine := worker.New(work, store, feed.History{DB: pool, Key: key}, time.Now)
+	engine.Sync = loader.Sync
 	routes, err := controller.New(engine, log)
 	if err != nil {
+		engine.Close()
 		log.Error("cannot build worker routes")
 		return 1
 	}
-	client := feed.Client{Key: key, Logger: log}
-	err = serve(ctx, func(ctx context.Context) error { return client.Run(ctx, store.Symbols, engine.Process) },
+	client := feed.Client{Key: key, Logger: log, Changes: engine.Changes()}
+	shutdown := make(chan struct{})
+	err = serve(ctx, func(ctx context.Context) error {
+		run, stop := context.WithCancel(ctx)
+		defer stop()
+		done := make(chan struct{})
+		go func() { defer close(done); loader.Run(run, engine.Reload) }()
+		go func() {
+			defer close(shutdown)
+			select {
+			case <-engine.Done():
+				stop()
+				return
+			case <-run.Done():
+			}
+			// Bound the drain even when the rule loader is waiting for a removed instrument.
+			select {
+			case <-engine.Done():
+			case <-time.After(10 * time.Second):
+				cancelWork(context.DeadlineExceeded)
+			}
+		}()
+		err := client.Run(run, engine.Symbols, engine.Live)
+		stop()
+		<-done
+		if engine.Err() != nil {
+			return engine.Err()
+		}
+		return err
+	},
 		server(addr, routes), server(probeAddr, probes(store.Ready, log)))
+	engine.Close()
+	<-shutdown
+	if cause := engine.Err(); cause != nil && !errors.Is(cause, context.Canceled) {
+		err = errors.Join(err, cause)
+	}
 	if err != nil {
 		log.Error("rules worker stopped", "error_type", fmt.Sprintf("%T", err))
 		return 1

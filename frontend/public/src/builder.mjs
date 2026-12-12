@@ -156,12 +156,12 @@ function operand(metrics, side) {
         const { parameters } = metrics.find(m => m.code === code);
         const values = [];
         for (const [key, spec] of Object.entries(parameters)) {
-            if (key === 'interval' || key === 'name') continue;
+            if (key === 'name' || (key === 'interval' && spec.options.length === 1)) continue;
             const label = spec.label || key.replaceAll('_', ' ');
             const options = spec.type === 'boolean' ? ['true', 'false'] : spec.options;
             const initial = String(spec.default ?? '');
             const choices = options?.map(v => [v, v]);
-            if (choices && (key !== 'output' || !options.includes(initial))) choices.unshift(['', 'Choose…']);
+            if (choices && (!['output', 'interval'].includes(key) || !options.includes(initial))) choices.unshift(['', 'Choose…']);
             const control = choices
                 ? select(choices, initial)
                 : input(spec.required ? 'Required' : 'Optional', initial);
@@ -170,7 +170,7 @@ function operand(metrics, side) {
         }
         read = () => {
             const args = Object.fromEntries(values.map(get => get()).filter(([, v]) => v !== undefined));
-            return { indicator: { name: code, interval: '1day', ...args } };
+            return { indicator: { name: code, interval: parameters.interval.default, ...args } };
         };
     }
     kind.onchange = configure;
@@ -256,7 +256,7 @@ export function builder(view, api, saved, cancel, busy) {
             ? 'One alert per new press release, even if several symbols match. Checked every 10 minutes.'
             : selected === 'daily'
             ? 'Prices and indicators use closed daily candles. Backtests use the same current fundamentals on every day.'
-            : 'Price is the latest tick. Each new tick checks the rule.';
+            : 'Price updates on each tick. Indicators update when the first tick of the next interval closes the candle.';
         message.textContent = '';
         preview.textContent = '';
         submit.disabled = true;

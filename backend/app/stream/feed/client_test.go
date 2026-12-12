@@ -18,6 +18,91 @@ import (
 	"alert-engine/backend/app/stream"
 )
 
+func expectCommand(t *testing.T, ws *websocket.Conn, action, names string) bool {
+	t.Helper()
+	var msg struct {
+		Action string
+		Params struct{ Symbols string }
+	}
+	if err := websocket.JSON.Receive(ws, &msg); err != nil || msg.Action != action || msg.Params.Symbols != names {
+		t.Errorf("expected %s %s, received %+v (%v)", action, names, msg, err)
+		return false
+	}
+	return true
+}
+
+func TestReconnectOnNewSymbol(t *testing.T) {
+	t.Parallel()
+	// The full sequence must finish before the first periodic refresh.
+	ctx, cancel := context.WithTimeout(t.Context(), refresh)
+	defer cancel()
+	var connections atomic.Int32
+	server := httptest.NewServer(websocket.Handler(func(ws *websocket.Conn) {
+		if err := ws.SetDeadline(time.Now().Add(refresh)); err != nil {
+			t.Error(err)
+			return
+		}
+		sendFrame := func(raw string) bool {
+			if err := websocket.Message.Send(ws, raw); err != nil {
+				t.Error(err)
+				return false
+			}
+			return true
+		}
+		const price = `{"event":"price","symbol":"A","price":1,"timestamp":1}`
+		switch connections.Add(1) {
+		case 1:
+			if !expectCommand(t, ws, "subscribe", "A,B,RETRY") ||
+				!sendFrame(`{"event":"subscribe-status","status":"warning","fails":[{"symbol":"RETRY"}]}`) ||
+				!sendFrame(price) || !expectCommand(t, ws, "subscribe", "RETRY") ||
+				!sendFrame(price) || !expectCommand(t, ws, "unsubscribe", "B") ||
+				!sendFrame(price) {
+				return
+			}
+			var msg string
+			if websocket.Message.Receive(ws, &msg) == nil {
+				t.Errorf("unexpected command on the old connection: %s", msg)
+			}
+		case 2:
+			if expectCommand(t, ws, "subscribe", "A,C,RETRY") && sendFrame(price) {
+				<-ctx.Done()
+			}
+		default:
+			t.Error("unexpected extra connection")
+		}
+	}))
+	defer server.Close()
+
+	changes := make(chan struct{}, 2)
+	changes <- struct{}{}
+	client := Client{Changes: changes, URL: "ws" + strings.TrimPrefix(server.URL, "http"), Key: "test-only"}
+	snapshots := [][]string{
+		{"B", "A", "RETRY"},
+		{"A", "B", "RETRY", "A", "EVAL:NEW"},
+		{"A", "RETRY"},
+		{"A", "RETRY", "C"},
+	}
+	step := 0
+	err := client.Run(ctx, func(context.Context) ([]string, error) {
+		if len(changes) != 0 {
+			t.Fatal("pending changes should be coalesced before reading the snapshot")
+		}
+		return snapshots[step], nil
+	}, func(context.Context, []stream.Tick) error {
+		step++
+		if step == len(snapshots) {
+			cancel()
+			return nil
+		}
+		changes <- struct{}{}
+		changes <- struct{}{}
+		return nil
+	})
+	if !errors.Is(err, context.Canceled) || step != len(snapshots) || connections.Load() != 2 {
+		t.Fatalf("step %d, connections %d, error %v", step, connections.Load(), err)
+	}
+}
+
 func TestRun(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
@@ -34,18 +119,7 @@ func TestRun(t *testing.T) {
 			t.Error(err)
 			return
 		}
-		expect := func(action, names string) bool {
-			var msg struct {
-				Action string
-				Params struct{ Symbols string }
-			}
-			if err := websocket.JSON.Receive(ws, &msg); err != nil || msg.Action != action || msg.Params.Symbols != names {
-				t.Errorf("expected %s %s, received %+v (%v)", action, names, msg, err)
-				return false
-			}
-			return true
-		}
-		if !expect("subscribe", "BTC/USD,EUR/USD,RETRY") || connections.Add(1) == 1 {
+		if !expectCommand(t, ws, "subscribe", "BTC/USD,EUR/USD,RETRY") || connections.Add(1) == 1 {
 			return
 		}
 		for _, raw := range []string{
@@ -62,7 +136,7 @@ func TestRun(t *testing.T) {
 				return
 			}
 		}
-		if !expect("unsubscribe", "EUR/USD") || !expect("subscribe", "GBP/USD,RETRY") {
+		if !expectCommand(t, ws, "unsubscribe", "EUR/USD") || !expectCommand(t, ws, "subscribe", "GBP/USD,RETRY") {
 			return
 		}
 		if err := websocket.Message.Send(ws, `{"event":"price","symbol":"GBP/USD","price":0,"timestamp":2}`); err != nil {
@@ -140,7 +214,7 @@ func TestRun(t *testing.T) {
 }
 
 func TestNoEvalSubscriptions(t *testing.T) {
-	active, err := current(t.Context(), func(context.Context) ([]string, error) {
+	active, err := Client{}.current(t.Context(), func(context.Context) ([]string, error) {
 		return []string{"EVAL:A", "EVAL:B"}, nil
 	})
 	if err != nil || len(active) != 0 {

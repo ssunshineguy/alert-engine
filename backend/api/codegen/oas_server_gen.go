@@ -69,9 +69,14 @@ type WebAPIHandler interface {
 	// condition. Both modes accept prices and numbers. A field or 1day indicator selects daily. Price-only
 	// rules default to stream. EVAL: symbols require stream.
 	//
-	// Use `all` for AND, `any` for OR, or a comparison with a left and a right operand. Intraday
-	// indicators return HTTP 400. Fields require daily mode. Use {"news": {}} alone for news mode. Nested
-	// news returns HTTP 400. The same checks apply with or without mode.
+	// Stream indicators (sma, ema, rsi, macd, bbands, roc) use 1min, 5min or 1h candles. The first tick in
+	// the next interval closes the previous candle. Indicators update at the close while price follows
+	// each tick.
+	//
+	// Use `all` for AND, `any` for OR, or a comparison with a left and a right operand. Mixing intraday
+	// indicators with a 1day indicator or a fundamental field returns HTTP 400, including inside nested
+	// groups. Use {"news": {}} alone for news mode. Nested news returns HTTP 400. The same checks apply
+	// with or without an explicit mode.
 	//
 	// POST /users/{user_id}/rules
 	CreateRule(ctx context.Context, req *RuleCreate, params CreateRuleParams) (CreateRuleRes, error)
@@ -85,10 +90,11 @@ type WebAPIHandler interface {
 	// ListAlerts implements listAlerts operation.
 	//
 	// Return this user's saved firings with `detected_at >= since`, oldest detection first. An event may
-	// have happened earlier than the filter time. News alerts include news_id, title and source in values.
-	// The first matching symbol is shown. Daily alerts include the close price and observed indicators and
-	// fields in values. The result includes committed evaluation ticks. A user with no matching alerts
-	// receives an empty array.
+	// have happened earlier than the filter time. Stream alerts include the tick price and observed
+	// indicators in values. Daily alerts include the close price and observed indicators and fields in
+	// values. News alerts include news_id, title and source in values. The first matching symbol is shown.
+	// The result includes committed evaluation ticks. A user with no matching alerts receives an empty
+	// array.
 	//
 	// GET /users/{user_id}/alerts
 	ListAlerts(ctx context.Context, params ListAlertsParams) (ListAlertsRes, error)
@@ -106,10 +112,11 @@ type WebAPIHandler interface {
 	//
 	// Build the metric picker from active definitions. The price operand takes an empty object. For an
 	// indicator, use its code as `indicator.name` and send the values selected by the user alongside it.
-	// The same definition can be used with different lookback periods. With mode=stream, only price is
-	// available for realtime evaluation. With mode=daily, indicators are limited to the 1day interval.
-	// With mode=news, the list is empty because a press release needs no metric. Omit mode to list the
-	// full catalog, including unsupported intervals.
+	// The same definition can be used with different lookback periods. With mode=stream, choose price,
+	// sma, ema, rsi, macd, bbands or roc. Stream indicators use 1min, 5min or 1h candles and offer only
+	// parameters supported by the stream evaluator. With mode=daily, indicators are limited to the 1day
+	// interval. With mode=news, the list is empty because a press release needs no metric. Omit mode to
+	// list the full catalog, including unsupported intervals.
 	//
 	// GET /metrics
 	ListMetrics(ctx context.Context, params ListMetricsParams) (ListMetricsRes, error)

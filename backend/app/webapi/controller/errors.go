@@ -118,7 +118,7 @@ func ruleError(err error) string {
 	case "output":
 		return "indicator.output must be a nonempty string naming a line of the indicator."
 	case "interval":
-		return "Use indicator.interval 1day for daily rules. Realtime rules do not support indicators."
+		return "Use indicator.interval 1day for daily rules or 1min, 5min or 1h for stream rules."
 	case "time_period":
 		return "indicator.time_period must be a positive integer."
 	case "op":
@@ -132,7 +132,7 @@ func ruleError(err error) string {
 	case "field":
 		return "field must include an endpoint and a dotted path."
 	case "left", "right":
-		return field + " must contain exactly one operand: price, value, field or a 1day indicator."
+		return field + " must contain exactly one operand: price, value, field or indicator."
 	case "all", "any":
 		return field + " must be a non-empty array of conditions."
 	default:

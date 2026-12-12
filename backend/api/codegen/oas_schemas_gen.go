@@ -132,7 +132,9 @@ func (s *AlertListHeaders) SetResponse(val AlertList) {
 
 func (*AlertListHeaders) listAlertsRes() {}
 
-// Operand values observed at the firing. Keys depend on the condition.
+// Operand values observed at the firing. Look up indicators by name. If a rule uses multiple series
+// with the same name, each of those keys includes its parameters as a query string to distinguish the
+// series.
 // Ref: #/components/schemas/AlertValues
 type AlertValues map[string]jx.Raw
 
@@ -517,19 +519,27 @@ func (s *FieldOperand) SetField(val string) {
 	s.Field = val
 }
 
-// Indicators use closed candles. Supply any indicator-specific Twelve Data parameters alongside `name`
-// and `interval`. Use `roc` for percentage change. Raw candle fields (open, high, low, close, volume)
-// are not indicator names. Use the price operand for the daily close. Creating a rule with an intraday
-// interval or an invalid output name returns HTTP 400 with a reason.
+// Indicators use closed candles. Daily rules accept Twelve Data parameters alongside `name` and
+// `interval`. Use `price` for the daily close. Raw candle fields (open, high, low, close, volume) are
+// not indicator names.
+//
+// Stream rules use closing prices (series_type=close). The default time_period is 14 for sma, ema and
+// rsi, 9 for roc and 20 for bbands. For macd use fast_period (12), slow_period (26) and signal_period
+// (9). The fast period must be shorter than the slow period. Periods are integers from 1 to 1000, with
+// a minimum of 2 for rsi. For bbands use ma_type=SMA and a positive standard deviation multiplier sd
+// up to 100 (default 2).
+//
+// Invalid output names, unsupported intervals or unsupported stream settings return HTTP 400 with a
+// reason.
 // Ref: #/components/schemas/Indicator
 type Indicator struct {
-	// Twelve Data indicator name. Only 1day indicators can produce alerts or run backtests.
+	// Twelve Data indicator name. Stream accepts sma, ema, rsi, roc, macd and bbands.
 	Name string `json:"name"`
-	// Only 1day is currently supported when creating rules.
+	// Use 1min, 5min or 1h for stream and 1day for daily. Backtests require 1day.
 	Interval IndicatorInterval `json:"interval"`
 	// Select a line by its name in the market data response. For macd use macd (default), macd_signal or
 	// macd_hist. For bbands use upper_band (default), middle_band or lower_band. For stoch use slow_k
-	// (default) or slow_d. See GET /metrics?mode=daily for available lines and defaults. For a single
+	// (default) or slow_d. See GET /metrics with the selected mode for lines and defaults. For a single
 	// line, omit output or supply the response field name.
 	Output OptString `json:"output"`
 	// Lookback in candles for indicators with a period parameter.
@@ -598,7 +608,7 @@ func (s *IndicatorAdditional) init() IndicatorAdditional {
 	return m
 }
 
-// Only 1day is currently supported when creating rules.
+// Use 1min, 5min or 1h for stream and 1day for daily. Backtests require 1day.
 type IndicatorInterval string
 
 const (
@@ -2010,10 +2020,11 @@ func (s *RuleListHeaders) SetResponse(val RuleList) {
 
 func (*RuleListHeaders) listRulesRes() {}
 
-// Evaluate on each tick (stream) or on closed daily candles (daily). News mode checks press releases
-// every 10 minutes and is inferred from {news: {}}. Both price modes support prices and constants.
-// Only daily accepts 1day indicators and fundamental fields. EVAL: symbols require stream. Price-only
-// rules default to stream. Fields and 1day indicators imply daily. Lists include the resolved mode.
+// Evaluate on each tick (stream) or on closed daily candles (daily). Both price modes accept prices
+// and constants. Intraday indicators use closed 1min, 5min or 1h candles and imply stream. Fundamental
+// fields and 1day indicators imply daily. Price-only rules default to stream. EVAL: symbols require
+// stream. A standalone {"news": {}} selects news mode, which checks press releases every 10 minutes.
+// Lists include the resolved mode.
 // Ref: #/components/schemas/RuleMode
 type RuleMode string
 

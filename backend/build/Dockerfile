@@ -31,6 +31,7 @@ USER 65532:65532
 ENTRYPOINT ["/news-worker"]
 
 FROM base AS worker-build
+COPY backend/app/daily/ ./backend/app/daily/
 COPY backend/api/codegen/ ./backend/api/codegen/
 COPY backend/app/stream/ ./backend/app/stream/
 COPY backend/cmd/rules-worker/ ./backend/cmd/rules-worker/
