@@ -1,0 +1,7 @@
+title: IndicatorOperand
+type: object
+additionalProperties: false
+required: [indicator]
+properties:
+  indicator:
+    $ref: ./Indicator.yaml

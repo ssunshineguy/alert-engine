@@ -1,0 +1,8 @@
+title: ValueOperand
+description: A numeric constant, including zero.
+type: object
+additionalProperties: false
+required: [value]
+properties:
+  value:
+    $ref: ../common/Decimal.yaml

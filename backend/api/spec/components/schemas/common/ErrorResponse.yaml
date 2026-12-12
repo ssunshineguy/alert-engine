@@ -1,0 +1,9 @@
+title: ErrorResponse
+type: object
+additionalProperties: false
+required: [error]
+properties:
+  error:
+    type: string
+    minLength: 1
+    description: A human-readable reason that identifies the offending field when possible.

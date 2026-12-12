@@ -1,0 +1,62 @@
+x-ogen-operation-group: RulesWorker
+parameters:
+  - $ref: ../components/parameters/RequestId.yaml
+
+post:
+  operationId: submitTicks
+  tags: [Evaluation]
+  summary: Submit a batch of evaluation ticks
+  description: |
+    Send ticks through the same Rules Worker processing as WebSocket ticks.
+    For each symbol, timestamps must never move backwards relative to
+    committed ticks or earlier ticks in the batch. Equal timestamps are valid.
+    On HTTP 400 the entire batch is rejected, including any valid prefix.
+
+    Symbols starting with `EVAL:` only receive these ticks. They use no
+    WebSocket subscription or REST warm-up. Time advances with their ticks.
+    The first tick in the next interval closes the previous candle.
+
+    HTTP 200 means every tick has been evaluated and the resulting state
+    and alerts have been saved. The alerts can be read immediately.
+  security:
+    - EvalBearer: []
+  requestBody:
+    required: true
+    content:
+      application/json:
+        schema:
+          $ref: ../components/schemas/evaluation/TickBatch.yaml
+        example:
+          ticks:
+            - symbol: 'EVAL:A'
+              price: 1.0849
+              timestamp: '2026-12-12T15:00:00.120Z'
+            - symbol: 'EVAL:A'
+              price: 1.0852
+              timestamp: '2026-12-12T15:00:00.480Z'
+  responses:
+    '200':
+      description: The entire batch has been committed.
+      headers:
+        X-Request-Id:
+          $ref: ../components/headers/RequestId.yaml
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/evaluation/TicksAccepted.yaml
+          example:
+            accepted: 2
+    '400':
+      $ref: ../components/responses/InvalidTicks.yaml
+    '401':
+      $ref: ../components/responses/Unauthorized.yaml
+    '413':
+      $ref: ../components/responses/PayloadTooLarge.yaml
+    '415':
+      $ref: ../components/responses/UnsupportedMediaType.yaml
+    '429':
+      $ref: ../components/responses/TooManyRequests.yaml
+    '503':
+      $ref: ../components/responses/Unavailable.yaml
+    default:
+      $ref: ../components/responses/UnexpectedError.yaml

@@ -1,0 +1,17 @@
+title: Instrument
+type: object
+additionalProperties: false
+required: [symbol, name, type]
+properties:
+  symbol:
+    $ref: ../common/Symbol.yaml
+  name:
+    type: string
+    minLength: 1
+    description: Display name in the instrument picker.
+    example: Apple Inc.
+  type:
+    type: string
+    minLength: 1
+    description: Asset class reported by the provider.
+    example: stock

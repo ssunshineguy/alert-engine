@@ -1,0 +1,1311 @@
+openapi: 3.1.0
+info:
+  title: Alert Engine API
+  version: 0.1.0
+  description: |
+    Define one market rule for one or more symbols. Run it against daily candles
+    or read the alerts it produces on a live stream.
+
+    **Start with a rule.** Pick an instrument and a metric, then submit a
+    comparison or combine conditions with `all` and `any`. A rule fires once
+    when it becomes true for a symbol. It can fire again after becoming false.
+    Each symbol has independent state, including across restarts.
+
+    **Choose a clock.** A backtest uses closed trading days and returns dates.
+    A stream alert records both the event time and the time the engine detected it.
+    Use the latter for the inclusive `since` filter.
+
+    **Access.** The web app calls `POST /login` to create or reuse a login.
+    API clients can use the login directly as `user_id` without signing in.
+    Anyone who knows the login can read and change its rules and read its alerts.
+    Only `POST /eval/ticks` requires a bearer token.
+
+    Send an optional `X-Request-ID` to correlate a call with its response.
+    The service returns the accepted ID or generates one. Errors contain
+    an `error` string describing what went wrong.
+servers:
+  - url: /
+    description: Base URL of the engine
+security: []
+tags:
+  - name: Users
+    description: Choose the login used by the web app.
+  - name: Rules
+    description: Create, list and delete rules for a login.
+  - name: Backtests
+    description: Evaluate a saved rule against closed daily candles.
+  - name: Alerts
+    description: Read live firings by detection time.
+  - name: Evaluation
+    description: Submit ordered ticks to the same evaluation pipeline as the live feed.
+  - name: Catalogs
+    description: Discover instruments and build indicator controls for the rule editor.
+paths:
+  /login:
+    x-ogen-operation-group: WebAPI
+    parameters:
+      - $ref: '#/components/parameters/RequestId'
+    post:
+      operationId: loginUser
+      tags:
+        - Users
+      summary: Sign in to the rule editor
+      description: |
+        Create a user on first use. Repeating the same login returns the same
+        `user_id` and keeps the user's existing rules.
+
+        The web app uses this value as a single URL-encoded path segment in
+        `GET /users/{user_id}/rules` and `POST /users/{user_id}/rules`.
+        For example, `demo-trader` opens `/users/demo-trader/rules`.
+
+        This optional step does not verify identity or issue a session cookie
+        or token. Anyone who knows a login can use it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+            example:
+              login: demo-trader
+      responses:
+        '200':
+          description: The login to use as `user_id` for both new and returning users.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginResult'
+              example:
+                user_id: demo-trader
+        '400':
+          $ref: '#/components/responses/InvalidLogin'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /users/{user_id}/rules:
+    x-ogen-operation-group: WebAPI
+    parameters:
+      - $ref: '#/components/parameters/UserId'
+      - $ref: '#/components/parameters/RequestId'
+    post:
+      operationId: createRule
+      tags:
+        - Rules
+      summary: Create a rule
+      description: |
+        Save one condition for the selected symbols. A login needs no separate
+        registration step. The instrument and metric catalogs are suggestions
+        for the editor. A valid symbol or indicator can be used without a catalog entry.
+
+        Use `all` for AND, `any` for OR, or a comparison with a left and a
+        right operand. Both sides accept constants, prices, indicators and fields.
+        The examples cover a daily backtest, multiple symbols, live ticks,
+        earnings data and news.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RuleCreate'
+            examples:
+              daily:
+                summary: Daily momentum with nested AND and OR
+                value:
+                  name: AAPL momentum above its moving average
+                  symbols:
+                    - AAPL
+                  condition:
+                    all:
+                      - any:
+                          - left:
+                              indicator:
+                                name: rsi
+                                interval: 1day
+                                time_period: 14
+                            op: gt
+                            right:
+                              value: 58
+                          - left:
+                              price: {}
+                            op: gt
+                            right:
+                              value: 356
+                      - left:
+                          price: {}
+                        op: gt
+                        right:
+                          indicator:
+                            name: sma
+                            interval: 1day
+                            time_period: 20
+              multiSymbol:
+                summary: A separate crossing for each symbol
+                value:
+                  name: Price crosses below the 20-day average
+                  symbols:
+                    - AAPL
+                    - MSFT
+                    - SPY
+                  condition:
+                    left:
+                      price: {}
+                    op: crosses_below
+                    right:
+                      indicator:
+                        name: sma
+                        interval: 1day
+                        time_period: 20
+              stream:
+                summary: Live forex price and the last closed RSI
+                value:
+                  name: EUR/USD breaks 1.085 with low RSI
+                  symbols:
+                    - EUR/USD
+                  condition:
+                    all:
+                      - left:
+                          price: {}
+                        op: crosses_above
+                        right:
+                          value: 1.085
+                      - left:
+                          indicator:
+                            name: rsi
+                            interval: 5min
+                            time_period: 14
+                        op: lt
+                        right:
+                          value: 40
+              evaluation:
+                summary: Cross the threshold with the example evaluation batch
+                value:
+                  name: Synthetic price crosses 1.085
+                  symbols:
+                    - EVAL:A
+                  condition:
+                    left:
+                      price: {}
+                    op: crosses_above
+                    right:
+                      value: 1.085
+              earnings:
+                summary: Compare two fields in the latest earnings report
+                value:
+                  name: Reported EPS beats estimates
+                  symbols:
+                    - AAPL
+                    - MSFT
+                  condition:
+                    left:
+                      field: earnings.earnings.0.eps_actual
+                    op: gt
+                    right:
+                      field: earnings.earnings.0.eps_estimate
+              news:
+                summary: One alert per new article
+                value:
+                  name: Fresh AAPL news
+                  symbols:
+                    - AAPL
+                  condition:
+                    news: {}
+      responses:
+        '201':
+          description: The saved rule identifier.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RuleCreated'
+              example:
+                rule_id: c2b9c296-d7ac-45cf-99ca-a703f48a95e8
+        '400':
+          $ref: '#/components/responses/InvalidRule'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+    get:
+      operationId: listRules
+      tags:
+        - Rules
+      summary: List active rules
+      description: |
+        Return this login's rules with their original symbols and conditions.
+        A new login or a login with no remaining rules receives HTTP 200 and
+        an empty `rules` array.
+      responses:
+        '200':
+          description: Active rules for the requested login.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RuleList'
+              examples:
+                active:
+                  summary: A rule with a nested condition
+                  value:
+                    rules:
+                      - rule_id: c2b9c296-d7ac-45cf-99ca-a703f48a95e8
+                        name: AAPL momentum above its moving average
+                        symbols:
+                          - AAPL
+                        condition:
+                          all:
+                            - any:
+                                - left:
+                                    indicator:
+                                      name: rsi
+                                      interval: 1day
+                                      time_period: 14
+                                  op: gt
+                                  right:
+                                    value: 58
+                                - left:
+                                    price: {}
+                                  op: gt
+                                  right:
+                                    value: 356
+                            - left:
+                                price: {}
+                              op: gt
+                              right:
+                                indicator:
+                                  name: sma
+                                  interval: 1day
+                                  time_period: 20
+                empty:
+                  summary: A new login
+                  value:
+                    rules: []
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /users/{user_id}/rules/{rule_id}:
+    x-ogen-operation-group: WebAPI
+    parameters:
+      - $ref: '#/components/parameters/UserId'
+      - $ref: '#/components/parameters/RuleId'
+      - $ref: '#/components/parameters/RequestId'
+    delete:
+      operationId: deleteRule
+      tags:
+        - Rules
+      summary: Delete a rule
+      description: |
+        Stop evaluating the rule and remove it from this user's active list.
+        A deleted rule can no longer be backtested. A rule owned by another
+        login returns the same 404 response as an unknown rule.
+      responses:
+        '204':
+          description: Rule deleted. The response has no body.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/RuleNotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /users/{user_id}/rules/{rule_id}/backtest:
+    x-ogen-operation-group: WebAPI
+    parameters:
+      - $ref: '#/components/parameters/UserId'
+      - $ref: '#/components/parameters/RuleId'
+      - $ref: '#/components/parameters/Days'
+      - $ref: '#/components/parameters/RequestId'
+    get:
+      operationId: backtestRule
+      tags:
+        - Backtests
+      summary: Backtest a daily rule
+      description: |
+        Use the last `days` closed daily candles available for each symbol.
+        Symbols can have different trading calendars. Align indicators by candle
+        date, use the close for price and use earlier observations for crossings.
+        Only firings inside the window appear in the response.
+
+        Each fundamental field uses one current snapshot throughout the window.
+        A missing field makes its comparison false. Backtests leave live rule
+        state and alert history unchanged.
+
+        The example shows the daily momentum rule over the 30 AAPL trading
+        days ending on 2026-12-11.
+      responses:
+        '200':
+          description: Historical firings, or an empty alerts array when nothing fired.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BacktestResult'
+              example:
+                alerts:
+                  - symbol: AAPL
+                    triggered_at: '2026-11-11'
+                    values:
+                      price: 355.63
+                      rsi: 60.42115
+                      sma: 344.866
+                  - symbol: AAPL
+                    triggered_at: '2026-11-27'
+                    values:
+                      price: 358.54001
+                      rsi: 60.20235
+                      sma: 349.153
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/RuleNotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /users/{user_id}/alerts:
+    x-ogen-operation-group: WebAPI
+    parameters:
+      - $ref: '#/components/parameters/UserId'
+      - $ref: '#/components/parameters/Since'
+      - $ref: '#/components/parameters/RequestId'
+    get:
+      operationId: listAlerts
+      tags:
+        - Alerts
+      summary: List live alerts
+      description: |
+        Return this user's saved firings with `detected_at >= since`, oldest
+        detection first. An event may have happened earlier than the filter time.
+        The result includes committed evaluation ticks. A user with no matching
+        alerts receives an empty array.
+      responses:
+        '200':
+          description: Firings ordered by detection time.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AlertList'
+              examples:
+                crossing:
+                  summary: The second tick in the evaluation example
+                  value:
+                    alerts:
+                      - alert_id: da6e93bb-2d12-4ca9-bccc-f43555e40062
+                        rule_id: ac5b9e3f-bb13-46a2-bc14-7b0437d497ac
+                        symbol: EVAL:A
+                        triggered_at: '2026-12-12T15:00:00.480Z'
+                        detected_at: '2026-12-12T15:04:10.012Z'
+                        values:
+                          price: 1.0852
+                empty:
+                  summary: No matching alerts
+                  value:
+                    alerts: []
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /eval/ticks:
+    x-ogen-operation-group: RulesWorker
+    parameters:
+      - $ref: '#/components/parameters/RequestId'
+    post:
+      operationId: submitTicks
+      tags:
+        - Evaluation
+      summary: Submit a batch of evaluation ticks
+      description: |
+        Send ticks through the same Rules Worker processing as WebSocket ticks.
+        For each symbol, timestamps must never move backwards relative to
+        committed ticks or earlier ticks in the batch. Equal timestamps are valid.
+        On HTTP 400 the entire batch is rejected, including any valid prefix.
+
+        Symbols starting with `EVAL:` only receive these ticks. They use no
+        WebSocket subscription or REST warm-up. Time advances with their ticks.
+        The first tick in the next interval closes the previous candle.
+
+        HTTP 200 means every tick has been evaluated and the resulting state
+        and alerts have been saved. The alerts can be read immediately.
+      security:
+        - EvalBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TickBatch'
+            example:
+              ticks:
+                - symbol: EVAL:A
+                  price: 1.0849
+                  timestamp: '2026-12-12T15:00:00.120Z'
+                - symbol: EVAL:A
+                  price: 1.0852
+                  timestamp: '2026-12-12T15:00:00.480Z'
+      responses:
+        '200':
+          description: The entire batch has been committed.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TicksAccepted'
+              example:
+                accepted: 2
+        '400':
+          $ref: '#/components/responses/InvalidTicks'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /instruments:
+    x-ogen-operation-group: WebAPI
+    parameters:
+      - $ref: '#/components/parameters/RequestId'
+    get:
+      operationId: listInstruments
+      tags:
+        - Catalogs
+      summary: List available instruments
+      description: Return active catalog entries. Use the symbol as a value in the rule's symbols array.
+      responses:
+        '200':
+          description: Instruments available in the rule editor.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InstrumentList'
+              example:
+                instruments:
+                  - symbol: AAPL
+                    name: Apple Inc.
+                    type: stock
+                  - symbol: EUR/USD
+                    name: Euro / US Dollar
+                    type: forex
+                  - symbol: BTC/USD
+                    name: Bitcoin / US Dollar
+                    type: crypto
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /metrics:
+    x-ogen-operation-group: WebAPI
+    parameters:
+      - $ref: '#/components/parameters/RequestId'
+    get:
+      operationId: listMetrics
+      tags:
+        - Catalogs
+      summary: List metrics and their parameters
+      description: |
+        Build the metric picker from active definitions. The price operand takes
+        an empty object. For an indicator, use its code as `indicator.name` and
+        send the values selected by the user alongside it. The same definition
+        can be used with different lookback periods.
+      responses:
+        '200':
+          description: Active metrics with the controls used to configure them.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MetricList'
+              example:
+                metrics:
+                  - code: price
+                    name: Price
+                    parameters: {}
+                  - code: rsi
+                    name: Relative Strength Index
+                    parameters:
+                      time_period:
+                        type: integer
+                        label: Time period
+                        default: 14
+                        min: 1
+                        required: true
+                      interval:
+                        type: select
+                        label: Interval
+                        options:
+                          - 1day
+                          - 1min
+                          - 5min
+                          - 1h
+                        default: 1day
+                        required: true
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+components:
+  securitySchemes:
+    EvalBearer:
+      type: http
+      scheme: bearer
+      description: Evaluation token issued by the organizer. Only required for tick submission.
+  schemas:
+    RequestId:
+      title: RequestId
+      type: string
+      minLength: 1
+      maxLength: 128
+      pattern: ^[A-Za-z0-9._-]+$
+    Login:
+      title: Login
+      type: string
+      minLength: 1
+      pattern: \S
+      description: Case-sensitive login used to group rules and alerts.
+      example: demo-trader
+    LoginRequest:
+      title: LoginRequest
+      type: object
+      additionalProperties: false
+      required:
+        - login
+      properties:
+        login:
+          $ref: '#/components/schemas/Login'
+    ErrorResponse:
+      title: ErrorResponse
+      type: object
+      additionalProperties: false
+      required:
+        - error
+      properties:
+        error:
+          type: string
+          minLength: 1
+          description: A human-readable reason that identifies the offending field when possible.
+    LoginResult:
+      title: LoginResult
+      type: object
+      additionalProperties: false
+      required:
+        - user_id
+      properties:
+        user_id:
+          $ref: '#/components/schemas/Login'
+    RuleId:
+      title: RuleId
+      type: string
+      minLength: 1
+      description: Opaque identifier of a saved rule.
+      example: c2b9c296-d7ac-45cf-99ca-a703f48a95e8
+    RuleName:
+      title: RuleName
+      type: string
+      minLength: 1
+      pattern: \S
+      example: Price crosses below the 20-day average
+    Symbol:
+      title: Symbol
+      description: Instrument symbol or a synthetic symbol prefixed with EVAL and a colon.
+      type: string
+      minLength: 1
+      pattern: \S
+      example: EUR/USD
+    Symbols:
+      title: Symbols
+      description: Evaluate the condition independently for each symbol in the list.
+      type: array
+      minItems: 1
+      items:
+        $ref: '#/components/schemas/Symbol'
+      example:
+        - AAPL
+        - MSFT
+        - SPY
+    PriceOperand:
+      title: PriceOperand
+      type: object
+      additionalProperties: false
+      required:
+        - price
+      properties:
+        price:
+          description: Latest tick price on the stream or the closing price of a daily candle.
+          type: object
+          additionalProperties: false
+          maxProperties: 0
+          example: {}
+    Decimal:
+      title: Decimal
+      type: number
+      format: decimal
+      description: |
+        Exact base-10 JSON number. Send zero or fractional values without quotes.
+        For example, `0.10000000000000001` is greater than `0.1`.
+      example: 1.085
+    ValueOperand:
+      title: ValueOperand
+      description: A numeric constant, including zero.
+      type: object
+      additionalProperties: false
+      required:
+        - value
+      properties:
+        value:
+          $ref: '#/components/schemas/Decimal'
+    Indicator:
+      title: Indicator
+      description: |
+        Indicators use closed candles. Supply any indicator-specific Twelve Data
+        parameters alongside `name` and `interval`. Use `roc` for percentage change.
+        Unsupported intervals return HTTP 400 with a reason.
+      type: object
+      additionalProperties: true
+      required:
+        - name
+        - interval
+      properties:
+        name:
+          type: string
+          minLength: 1
+          pattern: \S
+          description: Twelve Data indicator name. The stream supports sma, ema, rsi, macd, bbands and roc.
+          example: rsi
+        interval:
+          type: string
+          enum:
+            - 1day
+            - 1min
+            - 5min
+            - 1h
+          description: Use 1day for daily rules or 1min, 5min and 1h for the stream.
+          example: 1day
+        time_period:
+          type: integer
+          minimum: 1
+          description: Lookback in candles for indicators with a period parameter.
+          example: 14
+    IndicatorOperand:
+      title: IndicatorOperand
+      type: object
+      additionalProperties: false
+      required:
+        - indicator
+      properties:
+        indicator:
+          $ref: '#/components/schemas/Indicator'
+    FieldOperand:
+      title: FieldOperand
+      type: object
+      additionalProperties: false
+      required:
+        - field
+      properties:
+        field:
+          type: string
+          minLength: 1
+          pattern: ^[^.\s]+(\.[^.\s]+)+$
+          description: |
+            Endpoint followed by a dotted JSON path. Numeric segments are zero-based
+            array indices. Index 0 selects the latest report. All dates in a backtest
+            use the same current snapshot. A missing path makes the comparison false.
+          example: earnings.earnings.0.surprise_prc
+    Operand:
+      title: Operand
+      description: Use exactly one operand on each side of the comparison.
+      oneOf:
+        - $ref: '#/components/schemas/PriceOperand'
+        - $ref: '#/components/schemas/ValueOperand'
+        - $ref: '#/components/schemas/IndicatorOperand'
+        - $ref: '#/components/schemas/FieldOperand'
+    Operator:
+      title: Operator
+      type: string
+      enum:
+        - gt
+        - gte
+        - lt
+        - lte
+        - crosses_above
+        - crosses_below
+      description: |
+        `gt`, `gte`, `lt` and `lte` compare the current left and right values.
+
+        - `crosses_above` requires previous left ≤ right and current left > right.
+        - `crosses_below` requires previous left ≥ right and current left < right.
+
+        A crossing needs a previous observation for the same symbol.
+      example: crosses_below
+    Comparison:
+      title: Comparison
+      type: object
+      additionalProperties: false
+      required:
+        - left
+        - op
+        - right
+      properties:
+        left:
+          $ref: '#/components/schemas/Operand'
+        op:
+          $ref: '#/components/schemas/Operator'
+        right:
+          $ref: '#/components/schemas/Operand'
+    Condition:
+      title: Condition
+      type: object
+      description: |
+        Choose one shape. Nest `all` and `any` recursively to combine conditions.
+        Compare two operands or watch for fresh news about the current symbol.
+      oneOf:
+        - $ref: '#/components/schemas/Comparison'
+        - $ref: '#/components/schemas/AllCondition'
+        - $ref: '#/components/schemas/AnyCondition'
+        - $ref: '#/components/schemas/NewsCondition'
+    AllCondition:
+      title: AllCondition
+      description: True when every child condition is true for the same symbol.
+      type: object
+      additionalProperties: false
+      required:
+        - all
+      properties:
+        all:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/Condition'
+    AnyCondition:
+      title: AnyCondition
+      description: True when at least one child condition is true for the current symbol.
+      type: object
+      additionalProperties: false
+      required:
+        - any
+      properties:
+        any:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/Condition'
+    NewsCondition:
+      title: NewsCondition
+      description: |
+        Watch for fresh news. Each new item is a separate event for this rule
+        and symbol. Seeing the same item again does not produce a second alert.
+      type: object
+      additionalProperties: false
+      required:
+        - news
+      properties:
+        news:
+          type: object
+          additionalProperties: false
+          maxProperties: 0
+          example: {}
+    Rule:
+      title: Rule
+      type: object
+      additionalProperties: false
+      required:
+        - rule_id
+        - name
+        - symbols
+        - condition
+      properties:
+        rule_id:
+          $ref: '#/components/schemas/RuleId'
+        name:
+          $ref: '#/components/schemas/RuleName'
+        symbols:
+          $ref: '#/components/schemas/Symbols'
+        condition:
+          $ref: '#/components/schemas/Condition'
+    RuleList:
+      title: RuleList
+      type: object
+      additionalProperties: false
+      required:
+        - rules
+      properties:
+        rules:
+          type: array
+          items:
+            $ref: '#/components/schemas/Rule'
+    RuleCreate:
+      title: RuleCreate
+      type: object
+      additionalProperties: false
+      required:
+        - name
+        - symbols
+        - condition
+      properties:
+        name:
+          $ref: '#/components/schemas/RuleName'
+        symbols:
+          $ref: '#/components/schemas/Symbols'
+        condition:
+          $ref: '#/components/schemas/Condition'
+    RuleCreated:
+      title: RuleCreated
+      type: object
+      additionalProperties: false
+      required:
+        - rule_id
+      properties:
+        rule_id:
+          $ref: '#/components/schemas/RuleId'
+    AlertValues:
+      title: AlertValues
+      description: Operand values observed at the firing. Keys depend on the condition.
+      type: object
+      additionalProperties: true
+      example:
+        price: 355.63
+        rsi: 61.2
+    BacktestAlert:
+      title: BacktestAlert
+      type: object
+      additionalProperties: false
+      required:
+        - symbol
+        - triggered_at
+        - values
+      properties:
+        symbol:
+          $ref: '#/components/schemas/Symbol'
+        triggered_at:
+          type: string
+          format: date
+          description: Trading date of the closed daily candle in YYYY-MM-DD format.
+          example: '2026-11-11'
+        values:
+          $ref: '#/components/schemas/AlertValues'
+    BacktestResult:
+      title: BacktestResult
+      type: object
+      additionalProperties: false
+      required:
+        - alerts
+      properties:
+        alerts:
+          type: array
+          items:
+            $ref: '#/components/schemas/BacktestAlert'
+    Alert:
+      title: Alert
+      type: object
+      additionalProperties: false
+      required:
+        - alert_id
+        - rule_id
+        - symbol
+        - triggered_at
+        - detected_at
+        - values
+      properties:
+        alert_id:
+          type: string
+          minLength: 1
+          description: Opaque identifier of this firing.
+        rule_id:
+          $ref: '#/components/schemas/RuleId'
+        symbol:
+          $ref: '#/components/schemas/Symbol'
+        triggered_at:
+          type: string
+          format: date-time
+          description: UTC event time of the triggering tick or candle.
+        detected_at:
+          type: string
+          format: date-time
+          description: UTC time when the engine detected the firing. Used for filtering and ordering.
+        values:
+          $ref: '#/components/schemas/AlertValues'
+    AlertList:
+      title: AlertList
+      type: object
+      additionalProperties: false
+      required:
+        - alerts
+      properties:
+        alerts:
+          type: array
+          items:
+            $ref: '#/components/schemas/Alert'
+    Tick:
+      title: Tick
+      type: object
+      additionalProperties: false
+      required:
+        - symbol
+        - price
+        - timestamp
+      properties:
+        symbol:
+          $ref: '#/components/schemas/Symbol'
+        price:
+          $ref: '#/components/schemas/Decimal'
+        timestamp:
+          type: string
+          format: date-time
+          description: UTC event time. May equal the previous timestamp for this symbol.
+          example: '2026-12-12T15:00:00.480Z'
+    TickBatch:
+      title: TickBatch
+      type: object
+      additionalProperties: false
+      required:
+        - ticks
+      properties:
+        ticks:
+          type: array
+          description: Each symbol must be in non-decreasing timestamp order across batches.
+          items:
+            $ref: '#/components/schemas/Tick'
+    TicksAccepted:
+      title: TicksAccepted
+      type: object
+      additionalProperties: false
+      required:
+        - accepted
+      properties:
+        accepted:
+          type: integer
+          minimum: 0
+          description: Number of ticks processed and committed. Equals the size of the submitted batch.
+    Instrument:
+      title: Instrument
+      type: object
+      additionalProperties: false
+      required:
+        - symbol
+        - name
+        - type
+      properties:
+        symbol:
+          $ref: '#/components/schemas/Symbol'
+        name:
+          type: string
+          minLength: 1
+          description: Display name in the instrument picker.
+          example: Apple Inc.
+        type:
+          type: string
+          minLength: 1
+          description: Asset class reported by the provider.
+          example: stock
+    InstrumentList:
+      title: InstrumentList
+      type: object
+      additionalProperties: false
+      required:
+        - instruments
+      properties:
+        instruments:
+          type: array
+          items:
+            $ref: '#/components/schemas/Instrument'
+    MetricParameter:
+      title: MetricParameter
+      type: object
+      description: Definition of one input in the rule editor.
+      required:
+        - type
+      properties:
+        type:
+          type: string
+          enum:
+            - integer
+            - number
+            - boolean
+            - string
+            - select
+        label:
+          type: string
+        required:
+          type: boolean
+        default:
+          description: Suggested initial value for this control.
+          oneOf:
+            - type: string
+            - type: boolean
+            - $ref: '#/components/schemas/Decimal'
+        min:
+          $ref: '#/components/schemas/Decimal'
+        max:
+          $ref: '#/components/schemas/Decimal'
+        options:
+          type: array
+          description: Choices for a select control.
+          items:
+            type: string
+    Metric:
+      title: Metric
+      type: object
+      additionalProperties: false
+      required:
+        - code
+        - name
+        - parameters
+      properties:
+        code:
+          type: string
+          pattern: ^[a-z][a-z0-9_]*$
+          description: Use price for the price operand. Other codes identify indicators by name.
+          example: rsi
+        name:
+          type: string
+          minLength: 1
+          description: Display name in the metric picker.
+          example: Relative Strength Index
+        parameters:
+          type: object
+          description: Field definitions keyed by parameter name. Send the chosen values in the rule.
+          additionalProperties:
+            $ref: '#/components/schemas/MetricParameter'
+    MetricList:
+      title: MetricList
+      type: object
+      additionalProperties: false
+      required:
+        - metrics
+      properties:
+        metrics:
+          type: array
+          items:
+            $ref: '#/components/schemas/Metric'
+  parameters:
+    RequestId:
+      name: X-Request-Id
+      in: header
+      required: false
+      description: Optional correlation ID. Supply at most one value.
+      schema:
+        $ref: '#/components/schemas/RequestId'
+      example: demo-trade-42
+    UserId:
+      name: user_id
+      in: path
+      required: true
+      description: Use the login directly or the `user_id` returned by `POST /login`. No prior registration is required.
+      schema:
+        $ref: '#/components/schemas/Login'
+      example: demo-trader
+    RuleId:
+      name: rule_id
+      in: path
+      required: true
+      description: Identifier returned when the rule was created.
+      schema:
+        $ref: '#/components/schemas/RuleId'
+      example: c2b9c296-d7ac-45cf-99ca-a703f48a95e8
+    Days:
+      name: days
+      in: query
+      required: true
+      description: Number of closed daily candles to evaluate for each symbol.
+      schema:
+        type: integer
+        minimum: 1
+      example: 30
+    Since:
+      name: since
+      in: query
+      required: true
+      description: Inclusive lower bound on detection time in UTC, including fractional seconds when supplied.
+      schema:
+        type: string
+        format: date-time
+      example: '2026-12-12T15:00:00Z'
+  headers:
+    RequestId:
+      description: The accepted correlation ID or an ID generated by the service.
+      required: true
+      schema:
+        $ref: '#/components/schemas/RequestId'
+      example: demo-trade-42
+  responses:
+    UnexpectedError:
+      description: Unexpected service error.
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error: Internal server error.
+    InvalidLogin:
+      description: Malformed JSON, an invalid request header or a missing, blank or invalid login.
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error: login must contain at least one non-whitespace character.
+    PayloadTooLarge:
+      description: The request body exceeds the allowed size.
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error: Reduce the request body size.
+    UnsupportedMediaType:
+      description: The submitted content type is unsupported.
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error: Use application/json for the request body.
+    TooManyRequests:
+      description: The admission queue is full.
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error: Too many requests. Retry later.
+    Unavailable:
+      description: The processing deadline expired or a required service is unavailable.
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error: The service could not complete the request in time.
+    BadRequest:
+      description: The request contains an invalid parameter or header.
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error: X-Request-ID must contain 1 to 128 letters, digits, dots, underscores or hyphens.
+    InvalidRule:
+      description: Malformed JSON or an invalid rule. The message names the field to correct.
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error: condition.left.indicator.interval must be one of 1day, 1min, 5min or 1h.
+    RuleNotFound:
+      description: The rule is unknown, deleted or belongs to another user.
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error: Rule not found.
+    InvalidTicks:
+      description: Malformed body or invalid tick order. No tick from this batch was applied.
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error: 'ticks[1]: EVAL:A timestamp 2026-12-12T15:00:00.100Z is before the previous tick'
+    Unauthorized:
+      description: The bearer token is missing or invalid.
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error: A valid evaluation bearer token is required.

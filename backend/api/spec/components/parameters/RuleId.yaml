@@ -1,0 +1,7 @@
+name: rule_id
+in: path
+required: true
+description: Identifier returned when the rule was created.
+schema:
+  $ref: ../schemas/rules/RuleId.yaml
+example: 'c2b9c296-d7ac-45cf-99ca-a703f48a95e8'

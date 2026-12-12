@@ -1,0 +1,8 @@
+name: since
+in: query
+required: true
+description: Inclusive lower bound on detection time in UTC, including fractional seconds when supplied.
+schema:
+  type: string
+  format: date-time
+example: '2026-12-12T15:00:00Z'

@@ -1,0 +1,51 @@
+x-ogen-operation-group: WebAPI
+parameters:
+  - $ref: ../components/parameters/RequestId.yaml
+
+get:
+  operationId: listMetrics
+  tags: [Catalogs]
+  summary: List metrics and their parameters
+  description: |
+    Build the metric picker from active definitions. The price operand takes
+    an empty object. For an indicator, use its code as `indicator.name` and
+    send the values selected by the user alongside it. The same definition
+    can be used with different lookback periods.
+  responses:
+    '200':
+      description: Active metrics with the controls used to configure them.
+      headers:
+        X-Request-Id:
+          $ref: ../components/headers/RequestId.yaml
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/catalog/MetricList.yaml
+          example:
+            metrics:
+              - code: price
+                name: Price
+                parameters: {}
+              - code: rsi
+                name: Relative Strength Index
+                parameters:
+                  time_period:
+                    type: integer
+                    label: Time period
+                    default: 14
+                    min: 1
+                    required: true
+                  interval:
+                    type: select
+                    label: Interval
+                    options: [1day, 1min, 5min, 1h]
+                    default: 1day
+                    required: true
+    '400':
+      $ref: ../components/responses/BadRequest.yaml
+    '429':
+      $ref: ../components/responses/TooManyRequests.yaml
+    '503':
+      $ref: ../components/responses/Unavailable.yaml
+    default:
+      $ref: ../components/responses/UnexpectedError.yaml

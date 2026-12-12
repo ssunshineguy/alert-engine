@@ -1,0 +1,7 @@
+name: X-Request-Id
+in: header
+required: false
+description: Optional correlation ID. Supply at most one value.
+schema:
+  $ref: ../schemas/common/RequestId.yaml
+example: demo-trade-42

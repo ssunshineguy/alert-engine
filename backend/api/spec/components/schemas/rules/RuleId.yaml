@@ -1,0 +1,5 @@
+title: RuleId
+type: string
+minLength: 1
+description: Opaque identifier of a saved rule.
+example: 'c2b9c296-d7ac-45cf-99ca-a703f48a95e8'

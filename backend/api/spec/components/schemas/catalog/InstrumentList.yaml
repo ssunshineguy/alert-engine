@@ -1,0 +1,9 @@
+title: InstrumentList
+type: object
+additionalProperties: false
+required: [instruments]
+properties:
+  instruments:
+    type: array
+    items:
+      $ref: ./Instrument.yaml

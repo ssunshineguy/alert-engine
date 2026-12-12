@@ -1,0 +1,8 @@
+generator:
+  go_version: "1.27"
+  convenient_errors: "on"
+  features:
+    disable:
+      - ogen/otel
+    enable:
+      - client/request/validation

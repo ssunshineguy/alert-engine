@@ -1,0 +1,50 @@
+x-ogen-operation-group: WebAPI
+parameters:
+  - $ref: ../components/parameters/RequestId.yaml
+
+post:
+  operationId: loginUser
+  tags: [Users]
+  summary: Sign in to the rule editor
+  description: |
+    Create a user on first use. Repeating the same login returns the same
+    `user_id` and keeps the user's existing rules.
+
+    The web app uses this value as a single URL-encoded path segment in
+    `GET /users/{user_id}/rules` and `POST /users/{user_id}/rules`.
+    For example, `demo-trader` opens `/users/demo-trader/rules`.
+
+    This optional step does not verify identity or issue a session cookie
+    or token. Anyone who knows a login can use it.
+  requestBody:
+    required: true
+    content:
+      application/json:
+        schema:
+          $ref: ../components/schemas/users/LoginRequest.yaml
+        example:
+          login: demo-trader
+  responses:
+    '200':
+      description: The login to use as `user_id` for both new and returning users.
+      headers:
+        X-Request-Id:
+          $ref: ../components/headers/RequestId.yaml
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/users/LoginResult.yaml
+          example:
+            user_id: demo-trader
+    '400':
+      $ref: ../components/responses/InvalidLogin.yaml
+    '413':
+      $ref: ../components/responses/PayloadTooLarge.yaml
+    '415':
+      $ref: ../components/responses/UnsupportedMediaType.yaml
+    '429':
+      $ref: ../components/responses/TooManyRequests.yaml
+    '503':
+      $ref: ../components/responses/Unavailable.yaml
+    default:
+      $ref: ../components/responses/UnexpectedError.yaml

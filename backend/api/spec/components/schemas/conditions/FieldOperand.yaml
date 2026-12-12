@@ -1,0 +1,14 @@
+title: FieldOperand
+type: object
+additionalProperties: false
+required: [field]
+properties:
+  field:
+    type: string
+    minLength: 1
+    pattern: '^[^.\s]+(\.[^.\s]+)+$'
+    description: |
+      Endpoint followed by a dotted JSON path. Numeric segments are zero-based
+      array indices. Index 0 selects the latest report. All dates in a backtest
+      use the same current snapshot. A missing path makes the comparison false.
+    example: earnings.earnings.0.surprise_prc

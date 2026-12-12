@@ -1,0 +1,7 @@
+title: AlertValues
+description: Operand values observed at the firing. Keys depend on the condition.
+type: object
+additionalProperties: true
+example:
+  price: 355.63
+  rsi: 61.2

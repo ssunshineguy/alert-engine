@@ -1,0 +1,20 @@
+title: Metric
+type: object
+additionalProperties: false
+required: [code, name, parameters]
+properties:
+  code:
+    type: string
+    pattern: '^[a-z][a-z0-9_]*$'
+    description: Use price for the price operand. Other codes identify indicators by name.
+    example: rsi
+  name:
+    type: string
+    minLength: 1
+    description: Display name in the metric picker.
+    example: Relative Strength Index
+  parameters:
+    type: object
+    description: Field definitions keyed by parameter name. Send the chosen values in the rule.
+    additionalProperties:
+      $ref: ./MetricParameter.yaml

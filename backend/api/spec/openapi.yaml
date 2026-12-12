@@ -1,0 +1,65 @@
+openapi: 3.1.0
+info:
+  title: Alert Engine API
+  version: 0.1.0
+  description: |
+    Define one market rule for one or more symbols. Run it against daily candles
+    or read the alerts it produces on a live stream.
+
+    **Start with a rule.** Pick an instrument and a metric, then submit a
+    comparison or combine conditions with `all` and `any`. A rule fires once
+    when it becomes true for a symbol. It can fire again after becoming false.
+    Each symbol has independent state, including across restarts.
+
+    **Choose a clock.** A backtest uses closed trading days and returns dates.
+    A stream alert records both the event time and the time the engine detected it.
+    Use the latter for the inclusive `since` filter.
+
+    **Access.** The web app calls `POST /login` to create or reuse a login.
+    API clients can use the login directly as `user_id` without signing in.
+    Anyone who knows the login can read and change its rules and read its alerts.
+    Only `POST /eval/ticks` requires a bearer token.
+
+    Send an optional `X-Request-ID` to correlate a call with its response.
+    The service returns the accepted ID or generates one. Errors contain
+    an `error` string describing what went wrong.
+servers:
+  - url: /
+    description: Base URL of the engine
+security: []
+tags:
+  - name: Users
+    description: Choose the login used by the web app.
+  - name: Rules
+    description: Create, list and delete rules for a login.
+  - name: Backtests
+    description: Evaluate a saved rule against closed daily candles.
+  - name: Alerts
+    description: Read live firings by detection time.
+  - name: Evaluation
+    description: Submit ordered ticks to the same evaluation pipeline as the live feed.
+  - name: Catalogs
+    description: Discover instruments and build indicator controls for the rule editor.
+paths:
+  /login:
+    $ref: ./paths/login.yaml
+  /users/{user_id}/rules:
+    $ref: ./paths/rules.yaml
+  /users/{user_id}/rules/{rule_id}:
+    $ref: ./paths/rule-by-id.yaml
+  /users/{user_id}/rules/{rule_id}/backtest:
+    $ref: ./paths/rule-backtest.yaml
+  /users/{user_id}/alerts:
+    $ref: ./paths/alerts.yaml
+  /eval/ticks:
+    $ref: ./paths/eval-ticks.yaml
+  /instruments:
+    $ref: ./paths/instruments.yaml
+  /metrics:
+    $ref: ./paths/metrics.yaml
+components:
+  securitySchemes:
+    EvalBearer:
+      type: http
+      scheme: bearer
+      description: Evaluation token issued by the organizer. Only required for tick submission.

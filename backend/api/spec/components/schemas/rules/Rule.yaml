@@ -1,0 +1,13 @@
+title: Rule
+type: object
+additionalProperties: false
+required: [rule_id, name, symbols, condition]
+properties:
+  rule_id:
+    $ref: ./RuleId.yaml
+  name:
+    $ref: ./RuleName.yaml
+  symbols:
+    $ref: ./Symbols.yaml
+  condition:
+    $ref: ../conditions/Condition.yaml

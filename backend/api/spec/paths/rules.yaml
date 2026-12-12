@@ -1,0 +1,163 @@
+x-ogen-operation-group: WebAPI
+parameters:
+  - $ref: ../components/parameters/UserId.yaml
+  - $ref: ../components/parameters/RequestId.yaml
+
+post:
+  operationId: createRule
+  tags: [Rules]
+  summary: Create a rule
+  description: |
+    Save one condition for the selected symbols. A login needs no separate
+    registration step. The instrument and metric catalogs are suggestions
+    for the editor. A valid symbol or indicator can be used without a catalog entry.
+
+    Use `all` for AND, `any` for OR, or a comparison with a left and a
+    right operand. Both sides accept constants, prices, indicators and fields.
+    The examples cover a daily backtest, multiple symbols, live ticks,
+    earnings data and news.
+  requestBody:
+    required: true
+    content:
+      application/json:
+        schema:
+          $ref: ../components/schemas/rules/RuleCreate.yaml
+        examples:
+          daily:
+            summary: Daily momentum with nested AND and OR
+            value:
+              name: AAPL momentum above its moving average
+              symbols: [AAPL]
+              condition:
+                all:
+                  - any:
+                      - left: {indicator: {name: rsi, interval: 1day, time_period: 14}}
+                        op: gt
+                        right: {value: 58}
+                      - left: {price: {}}
+                        op: gt
+                        right: {value: 356}
+                  - left: {price: {}}
+                    op: gt
+                    right: {indicator: {name: sma, interval: 1day, time_period: 20}}
+          multiSymbol:
+            summary: A separate crossing for each symbol
+            value:
+              name: Price crosses below the 20-day average
+              symbols: [AAPL, MSFT, SPY]
+              condition:
+                left: {price: {}}
+                op: crosses_below
+                right: {indicator: {name: sma, interval: 1day, time_period: 20}}
+          stream:
+            summary: Live forex price and the last closed RSI
+            value:
+              name: EUR/USD breaks 1.085 with low RSI
+              symbols: [EUR/USD]
+              condition:
+                all:
+                  - left: {price: {}}
+                    op: crosses_above
+                    right: {value: 1.085}
+                  - left: {indicator: {name: rsi, interval: 5min, time_period: 14}}
+                    op: lt
+                    right: {value: 40}
+          evaluation:
+            summary: Cross the threshold with the example evaluation batch
+            value:
+              name: Synthetic price crosses 1.085
+              symbols: ['EVAL:A']
+              condition:
+                left: {price: {}}
+                op: crosses_above
+                right: {value: 1.085}
+          earnings:
+            summary: Compare two fields in the latest earnings report
+            value:
+              name: Reported EPS beats estimates
+              symbols: [AAPL, MSFT]
+              condition:
+                left: {field: earnings.earnings.0.eps_actual}
+                op: gt
+                right: {field: earnings.earnings.0.eps_estimate}
+          news:
+            summary: One alert per new article
+            value:
+              name: Fresh AAPL news
+              symbols: [AAPL]
+              condition: {news: {}}
+  responses:
+    '201':
+      description: The saved rule identifier.
+      headers:
+        X-Request-Id:
+          $ref: ../components/headers/RequestId.yaml
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/rules/RuleCreated.yaml
+          example:
+            rule_id: c2b9c296-d7ac-45cf-99ca-a703f48a95e8
+    '400':
+      $ref: ../components/responses/InvalidRule.yaml
+    '413':
+      $ref: ../components/responses/PayloadTooLarge.yaml
+    '415':
+      $ref: ../components/responses/UnsupportedMediaType.yaml
+    '429':
+      $ref: ../components/responses/TooManyRequests.yaml
+    '503':
+      $ref: ../components/responses/Unavailable.yaml
+    default:
+      $ref: ../components/responses/UnexpectedError.yaml
+
+get:
+  operationId: listRules
+  tags: [Rules]
+  summary: List active rules
+  description: |
+    Return this login's rules with their original symbols and conditions.
+    A new login or a login with no remaining rules receives HTTP 200 and
+    an empty `rules` array.
+  responses:
+    '200':
+      description: Active rules for the requested login.
+      headers:
+        X-Request-Id:
+          $ref: ../components/headers/RequestId.yaml
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/rules/RuleList.yaml
+          examples:
+            active:
+              summary: A rule with a nested condition
+              value:
+                rules:
+                  - rule_id: c2b9c296-d7ac-45cf-99ca-a703f48a95e8
+                    name: AAPL momentum above its moving average
+                    symbols: [AAPL]
+                    condition:
+                      all:
+                        - any:
+                            - left: {indicator: {name: rsi, interval: 1day, time_period: 14}}
+                              op: gt
+                              right: {value: 58}
+                            - left: {price: {}}
+                              op: gt
+                              right: {value: 356}
+                        - left: {price: {}}
+                          op: gt
+                          right: {indicator: {name: sma, interval: 1day, time_period: 20}}
+            empty:
+              summary: A new login
+              value:
+                rules: []
+    '400':
+      $ref: ../components/responses/BadRequest.yaml
+    '429':
+      $ref: ../components/responses/TooManyRequests.yaml
+    '503':
+      $ref: ../components/responses/Unavailable.yaml
+    default:
+      $ref: ../components/responses/UnexpectedError.yaml
