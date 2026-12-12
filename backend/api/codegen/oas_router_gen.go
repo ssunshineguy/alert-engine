@@ -597,7 +597,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 							switch method {
 							case "GET":
 								r.name = ListAlertsOperation
-								r.summary = "List stream and daily alerts"
+								r.summary = "List stream, daily and news alerts"
 								r.operationID = "listAlerts"
 								r.operationGroup = "WebAPI"
 								r.pathPattern = "/users/{user_id}/alerts"

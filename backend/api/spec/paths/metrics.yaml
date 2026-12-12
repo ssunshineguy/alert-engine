@@ -12,8 +12,11 @@ get:
     an empty object. For an indicator, use its code as `indicator.name` and
     send the values selected by the user alongside it. The same definition
     can be used with different lookback periods.
-    With mode=stream, only price is available for realtime evaluation.
+    With mode=stream, choose price, sma, ema, rsi, macd, bbands or roc.
+    Stream indicators use 1min, 5min or 1h candles and offer only
+    parameters supported by the stream evaluator.
     With mode=daily, indicators are limited to the 1day interval.
+    With mode=news, the list is empty because a press release needs no metric.
     Omit mode to list the full catalog, including unsupported intervals.
   responses:
     '200':
@@ -37,13 +40,14 @@ get:
                     type: integer
                     label: Time period
                     default: 14
-                    min: 1
+                    min: 2
+                    max: 1000
                     required: true
                   interval:
                     type: select
                     label: Interval
-                    options: [1day, 1min, 5min, 1h]
-                    default: 1day
+                    options: [1min, 5min, 1h]
+                    default: 1min
                     required: true
     '400':
       $ref: ../components/responses/BadRequest.yaml

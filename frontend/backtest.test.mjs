@@ -14,9 +14,10 @@ test('daily backtests accept price rules in both modes and reject incompatible s
     }
     assert.equal(canBacktest({ ...rule, symbols: ['AAPL', 'EVAL:B'] }), false);
     assert.equal(canBacktest({ ...rule, condition: { all: [daily, price] } }), true);
+    const earnings = { ...price, left: { field: 'earnings.earnings.0.eps_actual' } };
+    assert.equal(canBacktest({ ...rule, condition: { all: [daily, earnings] } }), true);
     for (const node of [
         { news: {} },
-        { ...price, left: { field: 'earnings.earnings.0.eps_actual' } },
         { ...price, right: { indicator: { name: 'sma', interval: '5min' } } },
     ]) {
         assert.equal(canBacktest({ ...rule, condition: { all: [price, { any: [daily, node] }] } }), false);

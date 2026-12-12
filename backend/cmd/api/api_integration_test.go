@@ -137,7 +137,7 @@ func TestWebAPI(t *testing.T) {
  ('EVAL:A','Test','synthetic'), ('X,B','Test','stock'), ('ZZ','Test','stock');
  INSERT INTO alert_engine.t_metric(code,name,parameters,is_active) VALUES
  ('volume','Volume','{}',true), ('intraday','Minutes','{"interval":{"type":"string","range":["1min"]}}',true);`)
-		for _, mode := range []string{"daily", "stream"} {
+		for _, mode := range []string{"daily", "stream", "news"} {
 			got := a.request(t, "GET", "/instruments?q=test&limit=1&mode="+mode, "", 200)
 			want := "ZZ"
 			if mode == "stream" {
@@ -147,7 +147,9 @@ func TestWebAPI(t *testing.T) {
 				t.Fatalf("%s instruments: %s", mode, got)
 			}
 		}
-		if got := a.request(t, "GET", "/metrics?mode=stream", "", 200); got != `{"metrics":[{"code":"price","name":"Price","parameters":{}}]}` {
+		if got := a.request(t, "GET", "/metrics?mode=stream", "", 200); strings.Count(got, `"code":`) != 2 ||
+			!strings.Contains(got, `"code":"price"`) || !strings.Contains(got, `"code":"sma"`) ||
+			!strings.Contains(got, `"options":["1min","5min","1h"]`) || !strings.Contains(got, `"default":14`) || strings.Contains(got, "high") {
 			t.Fatal(got)
 		}
 		if got := a.request(t, "GET", "/metrics?mode=daily", "", 200); !strings.Contains(got, `"options":["1day"]`) || strings.Contains(got, "1min") || strings.Contains(got, "volume") {
@@ -195,8 +197,9 @@ func TestWebAPI(t *testing.T) {
 		const raw = `{"symbols":["AAPL","EUR/USD"],"name":"test","condition":{"all":[{"any":[{"left":{"price":{}},"op":"gte","right":{"value":0.10000000000000001}},{"left":{"indicator":{"name":"rsi","interval":"1day","time_period":14,"series_type":"close"}},"op":"lt","right":{"value":0}}]}]}}`
 		a.request(t, "POST", rules, strings.Replace(raw, "1day", "2min", 1), 400)
 		for _, unsupported := range []string{
-			strings.Replace(raw, "1day", "5min", 1),
-			strings.Replace(raw, `"value":0}`, `"field":"earnings.earnings.0.eps_actual"}`, 1),
+			strings.Replace(strings.Replace(raw, "1day", "5min", 1), "close", "high", 1),
+			strings.Replace(raw, `"value":0}`, `"field":"earnings..0.eps_actual"}`, 1),
+			strings.Replace(strings.Replace(raw, "1day", "5min", 1), `"value":0}`, `"field":"earnings.earnings.0.eps_actual"}`, 1),
 			strings.Replace(raw, `"any":[`, `"any":[{"news":{}},`, 1),
 		} {
 			a.request(t, "POST", rules, unsupported, 400)
@@ -250,8 +253,9 @@ func TestWebAPI(t *testing.T) {
 		const path = "/users/inferred/rules"
 		a.request(t, "POST", path, `{"name":"price","symbols":["AAPL"],"condition":{"left":{"price":{}},"op":"gte","right":{"value":100}}}`, 201)
 		a.request(t, "POST", path, `{"name":"rsi","symbols":["AAPL"],"condition":{"left":{"indicator":{"name":"rsi","interval":"1day"}},"op":"gt","right":{"value":50}}}`, 201)
+		a.request(t, "POST", path, `{"name":"macd","symbols":["EVAL:ABC"],"condition":{"left":{"indicator":{"name":"macd","interval":"1h","output":"macd_hist","fast_period":8}},"op":"gt","right":{"value":0}}}`, 201)
 		if got := sql(`SELECT r.name,r.mode FROM alert_engine.t_rule r JOIN alert_engine.t_user u ON u.id=r.user_id
-  WHERE u.login='inferred' ORDER BY r.name`); got != "price|stream\nrsi|daily" {
+  WHERE u.login='inferred' ORDER BY r.name`); got != "macd|stream\nprice|stream\nrsi|daily" {
 			t.Fatalf("unexpected stored modes: %q", got)
 		}
 		sql(`INSERT INTO alert_engine.t_alert(rule_id,symbol,triggered_dt,triggered_extra_ns,detected_dt,price,indicators)
@@ -263,10 +267,11 @@ func TestWebAPI(t *testing.T) {
   ) AS x(dt,values_json) WHERE u.login='inferred' AND r.name='rsi';`)
 		var rules struct{ Rules []struct{ Name, Mode string } }
 		got := a.request(t, "GET", path, "", 200)
-		if json.Unmarshal([]byte(got), &rules) != nil || len(rules.Rules) != 2 {
-			t.Fatal("expected both saved rules")
+		if json.Unmarshal([]byte(got), &rules) != nil || len(rules.Rules) != 3 || !strings.Contains(got, `"interval":"1h"`) ||
+			!strings.Contains(got, `"output":"macd_hist"`) || !strings.Contains(got, `"fast_period":8`) {
+			t.Fatal("missing saved rules or intraday parameters")
 		}
-		want := map[string]string{"rsi": "daily", "price": "stream"}
+		want := map[string]string{"rsi": "daily", "price": "stream", "macd": "stream"}
 		for _, rule := range rules.Rules {
 			if mode, ok := want[rule.Name]; !ok || rule.Mode != mode {
 				t.Fatalf("unexpected mode %q for %s", rule.Mode, rule.Name)
@@ -312,6 +317,9 @@ func TestWebAPI(t *testing.T) {
 	})
 	a.request(t, "GET", "/health/ready", "", 404)
 	a.request(t, "POST", "/eval/ticks", `{"ticks":[]}`, 404)
+	t.Run("news", func(t *testing.T) {
+		testNews(t, a, sql, secretDir, command("", "docker", "compose", "-f", "compose.yaml", "port", "postgres", "5432"))
+	})
 	t.Run("indicator outputs", func(t *testing.T) { testOutputs(t, a, sql) })
 	command("", "docker", "compose", "-f", "compose.yaml", "stop", "-t", "5", "postgres")
 	a.request(t, "GET", "/metrics", "", 503)

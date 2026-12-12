@@ -12,6 +12,73 @@ import (
 	"alert-engine/backend/app/webapi"
 )
 
+type streamCatalog struct{ fakeStore }
+
+func (streamCatalog) Metrics(context.Context) ([]webapi.Metric, error) {
+	var records []webapi.Metric
+	for _, code := range []string{"sma", "ema", "rsi", "roc", "macd", "bbands", "volume", "stoch"} {
+		records = append(records, webapi.Metric{Code: code, Name: code, Parameters: json.RawMessage(`{"series_type":{"type":"string","range":["close","high"]},"extra":{"type":"int"}}`)})
+	}
+	return records, nil
+}
+
+func TestCreateStreamRulesFromCatalog(t *testing.T) {
+	h := newRouter(t, streamCatalog{fakeStore{create: func(_ context.Context, login string, rule webapi.Rule) (string, error) {
+		if login != "alice" || rule.Mode != "stream" || !strings.Contains(string(rule.Condition), `"interval":"1min"`) {
+			t.Fatalf("unexpected stream rule: %+v", rule)
+		}
+		return "saved", nil
+	}}}, io.Discard)
+	r := httptest.NewRecorder()
+	h.ServeHTTP(r, httptest.NewRequest("GET", "/metrics?mode=stream", nil))
+	var catalog struct {
+		Metrics []struct {
+			Code       string
+			Parameters map[string]struct {
+				Default json.RawMessage
+				Options []string
+			}
+		}
+	}
+	if r.Code != 200 || json.Unmarshal(r.Body.Bytes(), &catalog) != nil {
+		t.Fatal(r.Code, r.Body.String())
+	}
+	want := map[string]string{
+		"sma": `"time_period":14`, "ema": `"time_period":14`, "rsi": `"time_period":14`, "roc": `"time_period":9`,
+		"macd": `"output":"macd"`, "bbands": `"output":"upper_band"`,
+	}
+	for _, metric := range catalog.Metrics {
+		params := metric.Parameters
+		if !slices.Equal(params["interval"].Options, []string{"1min", "5min", "1h"}) {
+			t.Fatalf("%s: wrong interval choices", metric.Code)
+		}
+		args := make(map[string]json.RawMessage)
+		for key, spec := range params {
+			args[key] = spec.Default
+		}
+		args["name"] = json.RawMessage(`"` + metric.Code + `"`)
+		raw, err := json.Marshal(args)
+		expected, ok := want[metric.Code]
+		if err != nil || !ok || !strings.Contains(string(raw), expected) {
+			t.Fatalf("%s: unexpected stream controls: %s (%v)", metric.Code, raw, err)
+		}
+		delete(want, metric.Code)
+		for _, mode := range []string{"", `"mode":"stream",`} {
+			body := "{" + mode + `"name":"test","symbols":["EVAL:QUOTE"],"condition":{"all":[{"left":{"indicator":` + string(raw) + `},"op":"gt","right":{"value":0}}]}}`
+			req := httptest.NewRequest("POST", "/users/alice/rules", strings.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			res := httptest.NewRecorder()
+			h.ServeHTTP(res, req)
+			if res.Code != 201 || res.Body.String() != `{"rule_id":"saved"}` || res.Header().Get(requestHeader) == "" {
+				t.Fatalf("%s: %d %s", metric.Code, res.Code, res.Body.String())
+			}
+		}
+	}
+	if len(want) > 0 {
+		t.Fatalf("missing stream indicators %v", want)
+	}
+}
+
 func TestMetricOutputOptions(t *testing.T) {
 	for _, tc := range []struct {
 		code string

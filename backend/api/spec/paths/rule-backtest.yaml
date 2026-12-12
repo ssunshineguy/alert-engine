@@ -15,8 +15,10 @@ get:
     date, use the close for price and use earlier observations for crossings.
     Only firings inside the window appear in the response.
 
-    Use price in either mode and indicators with interval 1day. Intraday
-    indicators, fields, news and EVAL: symbols cannot be backtested.
+    Use price, indicators with interval 1day and fundamental fields.
+    Each field uses one current snapshot (cached for up to 24 hours)
+    throughout the window. Values include available fields by their full path.
+    Intraday indicators, news and EVAL: symbols cannot be backtested.
     Backtests leave live rule state and alert history unchanged.
 
     The example shows the daily momentum rule over the 30 AAPL trading

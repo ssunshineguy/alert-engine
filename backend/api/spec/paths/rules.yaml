@@ -14,12 +14,18 @@ post:
 
     Set mode to daily for closed candles or stream for realtime ticks.
     Omit mode to infer it from the condition. Both modes accept prices and
-    numbers. A 1day indicator selects daily. Price-only rules default to
+    numbers. A field or 1day indicator selects daily. Price-only rules default to
     stream. EVAL: symbols require stream.
 
+    Stream indicators (sma, ema, rsi, macd, bbands, roc) use 1min, 5min
+    or 1h candles. The first tick in the next interval closes the previous
+    candle. Indicators update at the close while price follows each tick.
+
     Use `all` for AND, `any` for OR, or a comparison with a left and a
-    right operand. Intraday indicators, fields and news return HTTP 400
-    even in nested groups. The same checks apply with or without mode.
+    right operand. Mixing intraday indicators with a 1day indicator or a
+    fundamental field returns HTTP 400, including inside nested groups.
+    Use {"news": {}} alone for news mode. Nested news returns HTTP 400.
+    The same checks apply with or without an explicit mode.
   requestBody:
     required: true
     content:
@@ -27,6 +33,27 @@ post:
         schema:
           $ref: ../components/schemas/rules/RuleCreate.yaml
         examples:
+          fundamentals:
+            summary: Latest positive earnings surprise with a low trailing P/E
+            value:
+              name: Earnings and valuation
+              mode: daily
+              symbols: [AAPL]
+              condition:
+                all:
+                  - left: {field: earnings.earnings.0.surprise_prc}
+                    op: gt
+                    right: {value: 0}
+                  - left: {field: statistics.valuations_metrics.trailing_pe}
+                    op: lt
+                    right: {value: 20}
+          news:
+            summary: One alert per new press release
+            value:
+              name: Company news
+              mode: news
+              symbols: [AAPL, MSFT]
+              condition: {news: {}}
           daily:
             summary: Daily momentum with nested AND and OR
             value:
@@ -73,6 +100,16 @@ post:
                 left: {price: {}}
                 op: crosses_above
                 right: {value: 1.085}
+          intraday:
+            summary: Cross the upper band on five-minute candles
+            value:
+              name: EUR/USD above the upper band
+              mode: stream
+              symbols: [EUR/USD]
+              condition:
+                left: {price: {}}
+                op: crosses_above
+                right: {indicator: {name: bbands, interval: 5min, time_period: 20, sd: 2, output: upper_band}}
           evaluation:
             summary: Cross the threshold with the example evaluation batch
             value:

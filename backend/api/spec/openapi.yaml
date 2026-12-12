@@ -11,6 +11,8 @@ info:
     when it becomes true for a symbol. It can fire again after becoming false.
     Each symbol has independent state, including across restarts.
 
+    News rules check press releases every 10 minutes and fire once per document across all selected symbols.
+
     **Choose a clock.** A backtest uses closed trading days and returns dates.
     A saved alert records both the event time and the time the engine detected it.
     Use the latter for the inclusive `since` filter.
@@ -35,7 +37,7 @@ tags:
   - name: Backtests
     description: Evaluate a saved rule against closed daily candles.
   - name: Alerts
-    description: Read stream and daily firings by detection time.
+    description: Read stream, daily and news firings by detection time.
   - name: Evaluation
     description: Submit ordered ticks to the same evaluation pipeline as the live feed.
   - name: Catalogs

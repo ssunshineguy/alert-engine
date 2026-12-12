@@ -1,5 +1,8 @@
 title: AlertValues
-description: Operand values observed at the firing. Keys depend on the condition.
+description: |
+  Operand values observed at the firing. Look up indicators by name.
+  If a rule uses multiple series with the same name, each of those keys
+  includes its parameters as a query string to distinguish the series.
 type: object
 additionalProperties: true
 example:

@@ -59,7 +59,7 @@ function ruleCard(rule, api, view) {
     const heading = element('span', 'line spread');
     heading.append(element('strong', 'rule-title', rule.name), element('span', 'open-rule', 'View rule →'));
     const symbols = element('span', 'line');
-    symbols.append(element('strong', '', rule.mode === 'daily' ? 'Daily' : 'Realtime'));
+    symbols.append(element('strong', '', rule.mode === 'news' ? 'News' : rule.mode === 'daily' ? 'Daily' : 'Realtime'));
     for (const symbol of rule.symbols) symbols.append(element('code', 'chip', symbol));
     card.append(heading, symbols, element('span', 'summary', describe(rule.condition)));
     return card;
@@ -105,7 +105,7 @@ async function showRules(view, api) {
     try {
         const { rules } = await api.rules();
         message.textContent = rules.length
-            ? 'Open a rule to inspect its conditions or run a daily backtest. A rule can fire again after its condition becomes false.'
+            ? 'Open a rule to inspect its conditions. News rules fire once per new press release.'
             : 'No active rules. Choose New rule to set up your first alert.';
         if (rules.length) view.append(ruleList(rules, api, view));
     } catch (error) {

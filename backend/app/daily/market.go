@@ -90,6 +90,15 @@ func (m market) load(ctx context.Context, conn Database, symbol, cutoff string, 
 			}
 		}
 	}
+	if paths := rule.Fields(); len(paths) > 0 {
+		values, err := m.fields(ctx, conn, symbol, paths)
+		if err != nil {
+			return nil, err
+		}
+		for i := range series {
+			series[i].Obs.Fields = values
+		}
+	}
 	return series, nil
 }
 

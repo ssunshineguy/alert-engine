@@ -16,7 +16,7 @@ CREATE TABLE alert_engine.t_rule (
 );
 
 ALTER TABLE alert_engine.t_rule
-    ADD CONSTRAINT ck_rule_mode CHECK ((mode = ANY (ARRAY['daily'::text, 'stream'::text]))) NOT VALID;
+    ADD CONSTRAINT ck_rule_mode CHECK ((mode = ANY (ARRAY['daily'::text, 'stream'::text, 'news'::text]))) NOT VALID;
 
 ALTER TABLE alert_engine.t_rule
     ADD CONSTRAINT nn_rule_mode NOT NULL mode NOT VALID;
@@ -25,6 +25,8 @@ ALTER TABLE ONLY alert_engine.t_rule
     ADD CONSTRAINT pk_rule_id PRIMARY KEY (id);
 
 CREATE INDEX ix_rule_user_id_create_dt_id ON alert_engine.t_rule USING btree (user_id, create_dt DESC, id DESC) WHERE (deleted_dt IS NULL);
+
+CREATE TRIGGER rule_stream_change AFTER INSERT OR DELETE OR UPDATE ON alert_engine.t_rule FOR EACH ROW EXECUTE FUNCTION alert_engine.f_rule_stream_change();
 
 ALTER TABLE ONLY alert_engine.t_rule
     ADD CONSTRAINT fk_rule_user_id FOREIGN KEY (user_id) REFERENCES alert_engine.t_user(id);

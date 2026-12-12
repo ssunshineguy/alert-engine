@@ -4,6 +4,7 @@ package main
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 )
@@ -86,8 +87,22 @@ func testBacktest(t *testing.T, a testAPI, sql func(string) string) {
 		}
 	}
 
+	sql(`INSERT INTO alert_engine.t_fundamental(symbol,endpoint,payload,fetched_dt) VALUES
+ ('X/USD','statistics','{"statistics":{"valuations_metrics":{"trailing_pe":19.99}}}',now()),
+ ('X/USD','earnings','{"earnings":[{"surprise_prc":0.10000000000000001}]}',now())`)
+	const combined = `{"all":[{"left":{"field":"statistics.valuations_metrics.trailing_pe"},"op":"lt","right":{"value":20}},{"left":{"price":{}},"op":"gte","right":{"field":"earnings.earnings.0.surprise_prc"}}]}`
+	got := a.request(t, "GET", create(`["X/USD"]`, combined)+"30", "", 200)
+	if strings.Count(got, `"earnings.earnings.0.surprise_prc":0.10000000000000001`) != 2 || strings.Count(got, `"statistics.valuations_metrics.trailing_pe":19.99`) != 2 {
+		t.Fatal(got)
+	}
+	check(create(`["X/USD"]`, strings.Replace(combined, "earnings.0", "earnings.9", 1)) + "30")
+	if sql(snapshot) != before {
+		t.Fatal("field backtest changed live state")
+	}
 	const price = `{"left":{"price":{}},"op":"gt","right":{"value":10}}`
+	const intraday = `{"left":{"indicator":{"name":"sma","interval":"5min"}},"op":"gt","right":{"value":10}}`
 	a.request(t, "GET", create(`["EVAL:A"]`, price)+"30", "", 400)
+	a.request(t, "GET", create(`["X/USD"]`, intraday)+"30", "", 400)
 	a.request(t, "GET", create(`["MISSING/USD"]`, price)+"30", "", 503)
 
 	sql(`INSERT INTO alert_engine.t_daily_candle(symbol,date,open,high,low,close)

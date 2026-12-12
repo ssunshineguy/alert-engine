@@ -7,6 +7,8 @@ import (
 	"errors"
 	"io"
 	"regexp"
+	"slices"
+	"strings"
 
 	"github.com/shopspring/decimal"
 )
@@ -15,7 +17,7 @@ import (
 var ErrUnsupported = errors.New("condition requires data unavailable in this evaluation mode")
 
 var errInvalid = errors.New("expected a comparison or a nonempty all/any group")
-var fieldPath = regexp.MustCompile(`^[^.\s]+(\.[^.\s]+)+$`)
+var fieldPath = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}(\.[^.\s]+)+$`)
 
 const (
 	maxIntegerDigits  = 131072
@@ -28,31 +30,45 @@ type Condition struct {
 	children    []*Condition
 	left, right operand
 	indicators  []Indicator
+	fields      []string
 }
 
 type operand struct {
+	field    string
 	constant *decimal.Decimal
 	key      string
+	interval string
 }
 
 type compiler struct {
 	target, required string
 	indicators       []Indicator
+	fields           []string
 	seen             map[string]bool
 }
 
-// ResolveMode infers the time frame, allowing price-only rules in either mode.
+// ResolveMode infers the time frame, allowing price-only rules in stream or daily mode.
 func ResolveMode(raw []byte, requested string) (string, error) {
-	if requested != "" && requested != "stream" && requested != "daily" {
-		return "", errors.New("mode must be stream or daily")
+	if requested != "" && requested != "stream" && requested != "daily" && requested != "news" {
+		return "", errors.New("mode must be stream, daily or news")
 	}
 	var p compiler
-	if _, err := p.parse(raw); err != nil {
+	root, err := p.parse(raw)
+	if err != nil {
 		return "", err
+	}
+	if root.op == "news" {
+		if requested != "" && requested != "news" {
+			return "", errors.New("use news mode for press releases")
+		}
+		return "news", nil
+	}
+	if requested == "news" {
+		return "", errors.New("news mode requires a standalone news condition")
 	}
 	if p.required != "" {
 		if requested != "" && requested != p.required {
-			return "", errors.New("stream mode accepts prices and numbers. The daily mode also accepts 1day indicators. Intraday indicators, fields and news are unsupported")
+			return "", errors.New("use daily mode for 1day indicators and fundamental fields. Intraday indicators require stream mode")
 		}
 		return p.required, nil
 	}
@@ -62,7 +78,7 @@ func ResolveMode(raw []byte, requested string) (string, error) {
 	return requested, nil
 }
 
-// Compile accepts only rules that can be evaluated on tick prices alone.
+// Compile prepares a stream rule for ticks and closed intraday candles.
 func Compile(raw []byte) (*Condition, error) {
 	p := compiler{target: "stream"}
 	return p.parse(raw)
@@ -89,6 +105,7 @@ func (p *compiler) parse(raw []byte) (*Condition, error) {
 		return nil, err
 	}
 	c.indicators = p.indicators
+	c.fields = p.fields
 	return c, nil
 }
 
@@ -152,13 +169,27 @@ func (p *compiler) parseOperand(value any) (operand, error) {
 		return p.parseIndicator(indicator)
 	}
 	if field, ok := node["field"].(string); ok {
-		if p.target != "" {
+		if p.target == "stream" {
 			return operand{}, ErrUnsupported
 		}
-		if !fieldPath.MatchString(field) {
+		endpoint, _, _ := strings.Cut(field, ".")
+		if len(field) > 1024 {
+			return operand{}, errors.New("field must be at most 1024 bytes")
+		}
+		if endpoint == "api_usage" {
+			return operand{}, errors.New("field requires a market data endpoint, api_usage is not supported")
+		}
+		if !fieldPath.MatchString(field) || strings.ContainsRune(field, 0) {
 			return operand{}, errors.New("field must contain an endpoint and a dotted path")
 		}
-		return operand{}, p.require("daily")
+		if p.seen == nil {
+			p.seen = make(map[string]bool)
+		}
+		if !p.seen[field] {
+			p.fields = append(p.fields, field)
+			p.seen[field] = true
+		}
+		return operand{field: field}, p.require("daily")
 	}
 	if price, ok := node["price"].(map[string]any); ok && len(price) == 0 {
 		return operand{}, nil
@@ -174,15 +205,23 @@ func (p *compiler) parseOperand(value any) (operand, error) {
 	return operand{constant: &n}, nil
 }
 
-// Observation aligns the price and indicator values by symbol and candle date.
+// Fields returns unique fundamental paths in the order used by the rule.
+func (c *Condition) Fields() []string { return slices.Clone(c.fields) }
+
+// Observation pairs one price with indicator values and fundamental fields for a symbol.
 type Observation struct {
 	Price      decimal.Decimal
 	Indicators map[string]decimal.Decimal
+	Fields     map[string]decimal.Decimal
 }
 
 func (o operand) resolve(obs Observation) (decimal.Decimal, bool) {
 	if o.constant != nil {
 		return *o.constant, true
+	}
+	if o.field != "" {
+		v, ok := obs.Fields[o.field]
+		return v, ok
 	}
 	if o.key != "" {
 		v, ok := obs.Indicators[o.key]
@@ -219,26 +258,31 @@ func (c *Condition) Match(current decimal.Decimal, previous *decimal.Decimal) bo
 	if previous != nil {
 		prev = &Observation{Price: *previous}
 	}
-	return c.match(Observation{Price: current}, prev)
+	return c.match(Observation{Price: current}, prev, nil)
 }
 
-// MatchDaily treats comparisons with missing indicator values as false.
+// MatchDaily treats comparisons with missing observations as false.
 func (c *Condition) MatchDaily(now Observation, previous *Observation) bool {
-	return c.match(now, previous)
+	return c.match(now, previous, nil)
 }
 
-func (c *Condition) match(current Observation, previous *Observation) bool {
+// MatchStream checks crossings led by an indicator only when its interval closes.
+func (c *Condition) MatchStream(now Observation, previous *Observation, closed func(interval string) bool) bool {
+	return c.match(now, previous, closed)
+}
+
+func (c *Condition) match(current Observation, previous *Observation, closed func(string) bool) bool {
 	switch c.op {
 	case "all":
 		for _, child := range c.children {
-			if !child.match(current, previous) {
+			if !child.match(current, previous, closed) {
 				return false
 			}
 		}
 		return true
 	case "any":
 		for _, child := range c.children {
-			if child.match(current, previous) {
+			if child.match(current, previous, closed) {
 				return true
 			}
 		}
@@ -258,7 +302,7 @@ func (c *Condition) match(current Observation, previous *Observation) bool {
 	case "lte":
 		return cmp <= 0
 	case "crosses_above", "crosses_below":
-		if previous == nil {
+		if previous == nil || c.left.interval != "" && (closed == nil || !closed(c.left.interval)) {
 			return false
 		}
 		before, ok := c.compare(*previous)

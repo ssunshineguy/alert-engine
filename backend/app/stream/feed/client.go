@@ -24,15 +24,20 @@ const (
 
 // Client shares one set of subscriptions across all active price rules.
 type Client struct {
-	URL    string
-	Key    string
-	Logger *slog.Logger
-	Now    func() time.Time
+	Changes <-chan struct{}
+	URL     string
+	Key     string
+	Logger  *slog.Logger
+	Now     func() time.Time
 }
 
 type source func(context.Context) ([]string, error)
 type sink func(context.Context, []stream.Tick) error
+
+// A rejected symbol stays in the requested set with a false value until retry.
 type subscriptions map[string]bool
+
+var errNewSymbol = errors.New("new feed symbol")
 
 // Run reconnects with the current symbols until cancellation, returning ctx.Err().
 func (c Client) Run(ctx context.Context, symbols func(context.Context) ([]string, error), process func(context.Context, []stream.Tick) error) error {
@@ -54,9 +59,13 @@ func (c Client) Run(ctx context.Context, symbols func(context.Context) ([]string
 	delay := refresh
 	for ctx.Err() == nil {
 		started := time.Now()
-		active, err := current(ctx, symbols)
+		active, err := c.current(ctx, symbols)
 		if err == nil && len(active) != 0 {
 			err = c.session(ctx, cfg, active, symbols, process)
+			if errors.Is(err, errNewSymbol) {
+				delay = refresh
+				continue
+			}
 		}
 		if err == nil || time.Since(started) >= heartbeat {
 			delay = refresh
@@ -68,6 +77,7 @@ func (c Client) Run(ctx context.Context, symbols func(context.Context) ([]string
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-time.After(delay):
+		case <-c.Changes:
 		}
 		if err != nil {
 			delay = min(2*delay, 8*time.Second)
@@ -76,7 +86,14 @@ func (c Client) Run(ctx context.Context, symbols func(context.Context) ([]string
 	return ctx.Err()
 }
 
-func current(ctx context.Context, symbols source) (subscriptions, error) {
+func (c Client) current(ctx context.Context, symbols source) (subscriptions, error) {
+	// Drain before reading so a change racing with the snapshot still wakes us.
+	for range len(c.Changes) {
+		select {
+		case <-c.Changes:
+		default:
+		}
+	}
 	ctx, cancel := context.WithTimeout(ctx, refresh)
 	defer cancel()
 	names, err := symbols(ctx)
@@ -123,23 +140,40 @@ func (c Client) session(ctx context.Context, cfg *websocket.Config, active subsc
 	defer poll.Stop()
 	ping := time.NewTicker(heartbeat)
 	defer ping.Stop()
+	refreshActive := func() error {
+		next, err := c.current(ctx, symbols)
+		if err != nil {
+			c.Logger.Warn("Cannot refresh feed subscriptions")
+			return nil
+		}
+		// A poll can win the select just before the change notification.
+		if c.Changes != nil {
+			for symbol := range next {
+				if _, known := active[symbol]; !known {
+					return errNewSymbol
+				}
+			}
+		}
+		if len(next) > 0 {
+			if err := update(conn, active, next); err != nil {
+				return err
+			}
+		}
+		active = next
+		return nil
+	}
 	for {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-poll.C:
-			next, err := current(ctx, symbols)
-			if err != nil {
-				c.Logger.Warn("Cannot refresh feed subscriptions")
-				continue
-			}
-			if len(next) == 0 {
-				return nil
-			}
-			if err := update(conn, active, next); err != nil {
+		case <-c.Changes:
+			if err := refreshActive(); err != nil || len(active) == 0 {
 				return err
 			}
-			active = next
+		case <-poll.C:
+			if err := refreshActive(); err != nil || len(active) == 0 {
+				return err
+			}
 		case <-ping.C:
 			if err := send(conn, "heartbeat", nil); err != nil {
 				return err
@@ -154,7 +188,9 @@ func (c Client) session(ctx context.Context, cfg *websocket.Config, active subsc
 					return errors.New("subscription rejected without symbol details")
 				}
 				for _, failure := range msg.Fails {
-					delete(active, failure.Symbol)
+					if _, requested := active[failure.Symbol]; requested {
+						active[failure.Symbol] = false
+					}
 				}
 			}
 			if msg.Event != "price" || !active[msg.Symbol] {
@@ -162,8 +198,6 @@ func (c Client) session(ctx context.Context, cfg *websocket.Config, active subsc
 			}
 			err := msg.deliver(ctx, process)
 			switch {
-			case errors.Is(err, stream.ErrCorrection):
-				c.Logger.Debug("Skipped closed candle correction")
 			case errors.Is(err, stream.ErrInvalid), errors.Is(err, stream.ErrOrder):
 				c.Logger.Warn("Discarded invalid or late feed quote")
 			case err != nil:
@@ -207,8 +241,8 @@ func update(conn *websocket.Conn, before, after subscriptions) error {
 
 func difference(want, have subscriptions) []string {
 	var names []string
-	for name := range want {
-		if !have[name] {
+	for name, subscribed := range want {
+		if subscribed && !have[name] {
 			names = append(names, name)
 		}
 	}

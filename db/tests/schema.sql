@@ -113,5 +113,26 @@ BEGIN
 END
 $$;
 
+DO $$
+DECLARE
+    granularity text;
+    tbl text;
+    payload text;
+BEGIN
+    FOREACH granularity IN ARRAY ARRAY['1m','5m','1h'] LOOP
+        tbl := 'alert_engine.t_candle_stream_' || granularity;
+        ASSERT EXISTS (SELECT FROM pg_constraint WHERE conrelid = tbl::regclass
+            AND contype = 'p' AND pg_get_constraintdef(oid) = 'PRIMARY KEY (symbol, candle_dt)');
+        payload := 'INSERT INTO ' || tbl || ' (symbol,candle_dt,open,high,low,close)
+            VALUES (''EVAL:A'',''2026-01-01 09:00:00Z'',0,1,0,0.10000000000000001)';
+        EXECUTE payload;
+        PERFORM pg_temp.expect_error(payload, '23505');
+        PERFORM pg_temp.expect_error(replace(payload,'09:00:00','09:00:01'), '23514');
+        PERFORM pg_temp.expect_error('UPDATE ' || tbl || ' SET high = 0.1', '23514');
+        PERFORM pg_temp.expect_error('UPDATE ' || tbl || ' SET indicators = ''[]''', '23514');
+    END LOOP;
+END
+$$;
+
 ROLLBACK;
 \echo 'PostgreSQL schema checks passed'

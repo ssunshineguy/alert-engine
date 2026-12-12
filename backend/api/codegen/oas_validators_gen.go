@@ -531,7 +531,7 @@ func (s *FieldOperand) Validate() error {
 			MaxLengthSet:  false,
 			Email:         false,
 			Hostname:      false,
-			Regex:         regexMap["^[^.\\s]+(\\.[^.\\s]+)+$"],
+			Regex:         regexMap["^[a-z][a-z0-9_]{0,63}(\\.[^.\\s]+)+$"],
 			MinNumeric:    0,
 			MinNumericSet: false,
 			MaxNumeric:    0,
@@ -1631,6 +1631,8 @@ func (s RuleMode) Validate() error {
 	case "stream":
 		return nil
 	case "daily":
+		return nil
+	case "news":
 		return nil
 	default:
 		return errors.Errorf("invalid value: %v", s)

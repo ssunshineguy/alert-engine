@@ -30,6 +30,7 @@ type Rule struct {
 type Alert struct {
 	ID, RuleID, Symbol      string
 	TriggeredAt, DetectedAt time.Time
+	NewsID, Title, Source   string
 	Price                   decimal.Decimal
 	Indicators              map[string]decimal.Decimal
 }

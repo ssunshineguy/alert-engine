@@ -67,9 +67,16 @@ func TestRejectInvalidInput(t *testing.T) {
 		{rules, `{"mode":"daily","name":"wrong","symbols":["AAPL","EVAL:A"],"condition":{"left":{"price":{}},"op":"gt","right":{"value":1}}}`, 400, "EVAL:"},
 		{rules, `{"name":"wrong","symbols":["EVAL:A"],"condition":{"left":{"indicator":{"name":"sma","interval":"1day"}},"op":"gt","right":{"value":1}}}`, 400, "EVAL:"},
 		{rules, `{"mode":"daily","name":"wrong","symbols":["AAPL"],"condition":{"any":[{"news":{}}]}}`, 400, "Daily"},
-		{rules, `{"mode":"stream","name":"wrong","symbols":["AAPL"],"condition":{"left":{"indicator":{"name":"sma","interval":"1min"}},"op":"gt","right":{"value":1}}}`, 400, "Realtime"},
-		{rules, strings.Replace(valid, `"price":{}`, `"indicator":{"name":"sma","interval":"1min"}`, 1), 400, "indicator"},
-		{rules, strings.Replace(valid, `"value":1`, `"field":"earnings.earnings.0.value"`, 1), 400, "field"},
+		{rules, strings.Replace(valid, `"value":1`, `"field":"api_usage.current"`, 1), 400, "api_usage"},
+		{rules, strings.Replace(valid, `"value":1`, `"field":"statistics.`+strings.Repeat("x", 1024)+`"`, 1), 400, "1024"},
+		{rules, strings.Replace(valid, `"value":1`, `"field":"earnings..0.value"`, 1), 400, "field"},
+		{rules, `{"mode":"daily","name":"wrong","symbols":["AAPL"],"condition":{"left":{"indicator":{"name":"sma","interval":"1min"}},"op":"gt","right":{"value":1}}}`, 400, "stream"},
+		{rules, strings.Replace(valid, `"price":{}`, `"indicator":{"name":"stoch","interval":"1min"}`, 1), 400, "indicator"},
+		{rules, strings.Replace(valid, `"price":{}`, `"indicator":{"name":"ema","interval":"5min","series_type":"high"}`, 1), 400, "series_type"},
+		{rules, strings.Replace(valid, `"price":{}`, `"indicator":{"name":"macd","interval":"1h","fast_period":26}`, 1), 400, "fast_period"},
+		{rules, strings.Replace(valid, `"price":{}`, `"indicator":{"name":"bbands","interval":"1h","sd":0}`, 1), 400, "sd"},
+		{rules, strings.Replace(valid, `"price":{}`, `"indicator":{"name":"rsi","interval":"1min","time_period":1}`, 1), 400, "time_period"},
+		{rules, `{"mode":"stream","name":"wrong","symbols":["AAPL"],"condition":{"left":{"field":"earnings.earnings.0.value"},"op":"gt","right":{"value":1}}}`, 400, "fields"},
 		{rules, `{"name":"wrong","symbols":["AAPL"],"condition":{"any":[{"news":{}}]}}`, 400, "news"},
 		{"/instruments?limit=0", "", 400, "limit"},
 		{"/instruments?limit=101", "", 400, "limit"},
@@ -184,9 +191,14 @@ func TestCreateNestedRule(t *testing.T) {
 	}
 }
 
-func TestPriceRuleMode(t *testing.T) {
-	for _, tc := range []struct{ field, want string }{
-		{"", "stream"}, {`"mode":"stream",`, "stream"}, {`"mode":"daily",`, "daily"},
+func TestRuleMode(t *testing.T) {
+	const price = `{"left":{"price":{}},"op":"gt","right":{"value":100}}`
+	const intraday = `{"left":{"indicator":{"name":"sma","interval":"1min"}},"op":"gt","right":{"value":1}}`
+	for _, tc := range []struct{ field, condition, want string }{
+		{"", price, "stream"}, {`"mode":"stream",`, price, "stream"}, {`"mode":"daily",`, price, "daily"},
+		{"", intraday, "stream"}, {`"mode":"stream",`, intraday, "stream"},
+		{"", `{"left":{"field":"earnings.earnings.0.value"},"op":"gt","right":{"value":1}}`, "daily"},
+		{"", `{"news":{}}`, "news"}, {`"mode":"news",`, `{"news":{}}`, "news"},
 	} {
 		h := newRouter(t, fakeStore{create: func(_ context.Context, _ string, r webapi.Rule) (string, error) {
 			if r.Mode != tc.want {
@@ -194,7 +206,7 @@ func TestPriceRuleMode(t *testing.T) {
 			}
 			return "test", nil
 		}}, io.Discard)
-		raw := "{" + tc.field + `"name":"price","symbols":["AAPL"],"condition":{"left":{"price":{}},"op":"gt","right":{"value":100}}}`
+		raw := "{" + tc.field + `"name":"test","symbols":["AAPL"],"condition":` + tc.condition + "}"
 		req := httptest.NewRequest("POST", "/users/alice/rules", strings.NewReader(raw))
 		req.Header.Set("Content-Type", "application/json")
 		r := httptest.NewRecorder()

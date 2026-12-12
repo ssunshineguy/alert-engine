@@ -16,7 +16,22 @@ COPY --from=cron-build /out/daily-cron /daily-cron
 USER 65532:65532
 ENTRYPOINT ["/daily-cron"]
 
+FROM base AS news-build
+COPY backend/app/news/ ./backend/app/news/
+COPY backend/app/daily/ ./backend/app/daily/
+COPY backend/app/stream/condition/ ./backend/app/stream/condition/
+COPY backend/cmd/news-worker/ ./backend/cmd/news-worker/
+RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 go build -mod=readonly -trimpath -tags timetzdata -o /out/news-worker ./backend/cmd/news-worker
+
+FROM scratch AS news-worker
+COPY --from=news-build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+COPY --from=news-build /out/news-worker /news-worker
+USER 65532:65532
+ENTRYPOINT ["/news-worker"]
+
 FROM base AS worker-build
+COPY backend/app/daily/ ./backend/app/daily/
 COPY backend/api/codegen/ ./backend/api/codegen/
 COPY backend/app/stream/ ./backend/app/stream/
 COPY backend/cmd/rules-worker/ ./backend/cmd/rules-worker/
