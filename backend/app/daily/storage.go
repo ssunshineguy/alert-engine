@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -62,9 +63,21 @@ func query(ctx context.Context, name string, n int, run func(context.Context) (i
 	return nil
 }
 
+type batchKey struct{}
+
+// WithMarketBatch stops new HTTP requests in this batch as soon as one
+// caller sees a 429, even while Block waits for a database connection.
+func WithMarketBatch(ctx context.Context) context.Context {
+	return context.WithValue(ctx, batchKey{}, new(atomic.Bool))
+}
+
 // Reserve charges an API request against the same minute as the scheduler.
 func Reserve(ctx context.Context, conn Database) error {
-	return query(ctx, "reserve_market_credit", 0, func(ctx context.Context) (int64, error) {
+	blocked, _ := ctx.Value(batchKey{}).(*atomic.Bool)
+	if blocked != nil && blocked.Load() {
+		return ErrLimit
+	}
+	err := query(ctx, "reserve_market_credit", 0, func(ctx context.Context) (int64, error) {
 		tag, err := conn.Exec(ctx, `
  INSERT INTO alert_engine.t_market_budget AS budget(id,minute_dt,used)
  VALUES(1,date_trunc('minute',clock_timestamp()),1)
@@ -77,10 +90,22 @@ func Reserve(ctx context.Context, conn Database) error {
 		}
 		return tag.RowsAffected(), err
 	})
+	if blocked != nil {
+		if errors.Is(err, ErrLimit) {
+			blocked.Store(true)
+		}
+		if err == nil && blocked.Load() {
+			return ErrLimit
+		}
+	}
+	return err
 }
 
 // Block shares a provider 429 across the scheduler and all API instances.
 func Block(ctx context.Context, conn Database) error {
+	if blocked, ok := ctx.Value(batchKey{}).(*atomic.Bool); ok {
+		blocked.Store(true)
+	}
 	return query(ctx, "block_market_requests", 0, func(ctx context.Context) (int64, error) {
 		tag, err := conn.Exec(ctx, `INSERT INTO alert_engine.t_market_budget(id,minute_dt,used)
  VALUES(1,date_trunc('minute',clock_timestamp()),610)
