@@ -56,17 +56,20 @@ func testLiveStream(t *testing.T, api workerAPI, address, passwordFile string, s
 	// Public cases S01–S05 use three instruments with positive prices.
 	sql(`INSERT INTO alert_engine.t_user(login) VALUES ('s01'),('s02'),('s03'),('s04'),('s05');
  INSERT INTO alert_engine.t_rule(user_id,name,symbols,condition)
- SELECT id,login,ARRAY[symbol],expr::jsonb FROM alert_engine.t_user JOIN (VALUES
- ('s01','BTC/USD','{"left":{"price":{}},"op":"gt","right":{"value":0}}'),
- ('s02','BTC/USD','{"left":{"price":{}},"op":"lt","right":{"value":0}}'),
- ('s03','BTC/USD','{"left":{"price":{}},"op":"crosses_above","right":{"value":0}}'),
- ('s04','ETH/USD','{"any":[{"left":{"price":{}},"op":"gt","right":{"value":0}},{"left":{"price":{}},"op":"lt","right":{"value":0}}]}'),
- ('s05','EUR/USD','{"left":{"price":{}},"op":"gt","right":{"value":0}}')
- ) v(login,symbol,expr) USING (login);
+ SELECT id,login,instruments,expr::jsonb FROM alert_engine.t_user JOIN (VALUES
+ ('s01',ARRAY['BTC/USD'],'{"left":{"price":{}},"op":"gt","right":{"value":0}}'),
+ ('s02',ARRAY['BTC/USD','EVAL:PAIR'],'{"left":{"price":{}},"op":"lt","right":{"value":0}}'),
+ ('s03',ARRAY['BTC/USD'],'{"left":{"price":{}},"op":"crosses_above","right":{"value":0}}'),
+ ('s04',ARRAY['ETH/USD'],'{"any":[{"left":{"price":{}},"op":"gt","right":{"value":0}},{"left":{"price":{}},"op":"lt","right":{"value":0}}]}'),
+ ('s05',ARRAY['EUR/USD'],'{"left":{"price":{}},"op":"gt","right":{"value":0}}')
+ ) v(login,instruments,expr) USING (login);
  INSERT INTO alert_engine.t_rule(user_id,name,symbols,condition)
  SELECT id,'daily',ARRAY['AAPL'],'{"left":{"indicator":{"name":"sma","interval":"1day","time_period":10}},"op":"gt","right":{"value":0}}'
  FROM alert_engine.t_user WHERE login='s01';`)
 	symbols := []string{"BTC/USD", "ETH/USD", "EUR/USD"}
+	minute := time.Date(2026, 1, 1, 12, 34, 0, 0, time.UTC)
+	receivedAt := minute.Add(59*time.Second + 987654321*time.Nanosecond)
+	detectedAt := minute.Add(time.Minute + 3*time.Millisecond)
 	provider := httptest.NewServer(websocket.Handler(func(ws *websocket.Conn) {
 		if err := ws.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
 			t.Error(err)
@@ -80,9 +83,14 @@ func testLiveStream(t *testing.T, api workerAPI, address, passwordFile string, s
 			t.Error("wrong live symbols")
 			return
 		}
+		stale := fmt.Sprintf(`{"event":"price","symbol":"BTC/USD","timestamp":%d,"price":999}`, minute.Add(-time.Minute).Unix())
+		if err := websocket.Message.Send(ws, stale); err != nil {
+			t.Error(err)
+			return
+		}
 		for _, symbol := range symbols {
-			for i, price := range []string{"0.10000000000000001", "10"} {
-				frame := fmt.Sprintf(`{"event":"price","symbol":%q,"timestamp":%d,"price":%s}`, symbol, 1700000000+i, price)
+			for _, price := range []string{"0.10000000000000001", "10"} {
+				frame := fmt.Sprintf(`{"event":"price","symbol":%q,"timestamp":%d,"price":%s}`, symbol, minute.Unix(), price)
 				if err := websocket.Message.Send(ws, frame); err != nil {
 					t.Error(err)
 					return
@@ -92,18 +100,28 @@ func testLiveStream(t *testing.T, api workerAPI, address, passwordFile string, s
 		<-ctx.Done()
 	}))
 	defer provider.Close()
-	engine := worker.Worker{Store: store, Now: time.Now}
-	handler, err := controller.New(engine, api.token, slog.Default())
+	engine := worker.Worker{Store: store, Now: func() time.Time { return detectedAt }}
+	handler, err := controller.New(engine, slog.Default())
 	if err != nil {
 		t.Fatal(err)
 	}
 	srv := httptest.NewServer(handler)
 	defer srv.Close()
 	api.workerURL = srv.URL
-	client := feed.Client{URL: "ws" + strings.TrimPrefix(provider.URL, "http"), Key: rand.Text()}
-	received := 0
+	seed := testTick{symbols[2], "0", minute.Add(20 * time.Second)}
+	if err := api.submit(200, seed); err != nil {
+		t.Fatal(err)
+	}
+	client := feed.Client{
+		URL: "ws" + strings.TrimPrefix(provider.URL, "http"), Key: rand.Text(),
+		Now: func() time.Time { return receivedAt },
+	}
+	var received, corrections int
 	err = client.Run(ctx, store.Symbols, func(ctx context.Context, ticks []stream.Tick) error {
 		if err := engine.Process(ctx, ticks); err != nil {
+			if errors.Is(err, stream.ErrCorrection) {
+				corrections++
+			}
 			return err
 		}
 		received += len(ticks)
@@ -112,19 +130,31 @@ func testLiveStream(t *testing.T, api workerAPI, address, passwordFile string, s
 		}
 		return nil
 	})
-	if !errors.Is(err, context.Canceled) || received != 6 {
-		t.Fatalf("expected six committed quotes, got %d: %v", received, err)
+	if !errors.Is(err, context.Canceled) || received != 6 || corrections != 1 {
+		t.Fatalf("expected six committed quotes and one correction, got %d and %d: %v", received, corrections, err)
 	}
 	since := time.Unix(0, 0)
-	first := func(symbol string) testTick { return testTick{symbol, "0.10000000000000001", time.Unix(1700000000, 0)} }
-	api.checkAlerts(t, "s01", since, first(symbols[0]))
+	first := func(symbol string) testTick { return testTick{symbol, "0.10000000000000001", receivedAt} }
+	live := api.checkAlerts(t, "s01", since, first(symbols[0]))
+	if !live[0].Detected.Equal(detectedAt) {
+		t.Fatalf("detection time: got %v, want %v", live[0].Detected, detectedAt)
+	}
 	api.checkAlerts(t, "s02", since)
 	api.checkAlerts(t, "s03", since)
 	api.checkAlerts(t, "s04", since, first(symbols[1]))
 	api.checkAlerts(t, "s05", since, first(symbols[2]))
-	second := testTick{symbols[0], "10", time.Unix(1700000002, 0)}
-	if err := api.submit(api.token, 200, second); err != nil {
+	seed.Timestamp = seed.Timestamp.Add(-time.Nanosecond)
+	if err := api.submit(400, seed); err != nil {
+		t.Fatal(err)
+	}
+	second := testTick{symbols[0], "-0.10000000000000001", receivedAt.Add(time.Millisecond)}
+	synthetic := testTick{"EVAL:PAIR", second.Price, second.Timestamp}
+	if err := api.submit(200, second, synthetic, second, synthetic); err != nil {
 		t.Fatal(err)
 	}
 	api.checkAlerts(t, "s01", since, first(symbols[0]))
+	mixed := api.checkAlerts(t, "s02", since, second, synthetic)
+	if mixed[0].RuleID != mixed[1].RuleID {
+		t.Fatal("expected one rule to fire for both symbols")
+	}
 }

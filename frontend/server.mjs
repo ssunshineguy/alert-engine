@@ -9,6 +9,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const LOOPBACK = '127.0.0.1';
 const DEFAULT_FRONTEND_PORT = 18084;
 const DEFAULT_API = 'http://127.0.0.1:18083';
+const DEFAULT_WORKER = 'http://127.0.0.1:18085';
 const DEFAULT_UPSTREAM_TIMEOUT_MS = 120000;
 const PUBLIC_DIRECTORY = fileURLToPath(new URL('./public/', import.meta.url));
 
@@ -183,6 +184,7 @@ function proxyAPI(req, res, api, timeoutMS) {
 
 export function createFrontendServer({
     api = new URL(DEFAULT_API),
+    worker = new URL(DEFAULT_WORKER),
     publicDirectory = PUBLIC_DIRECTORY,
     hostPort,
     upstreamTimeoutMS = DEFAULT_UPSTREAM_TIMEOUT_MS,
@@ -196,14 +198,22 @@ export function createFrontendServer({
             problem(req, res, 403, 'Use the local frontend origin.');
         } else if (path === null) {
             problem(req, res, 400, 'Invalid request path.');
-        } else if (/^\/(login|metrics|instruments|users\/[^/]+\/(alerts|rules(?:\/[^/]+(?:\/backtest)?)?))$/.test(req.url.split('?')[0])) {
-            proxyAPI(req, res, api, upstreamTimeoutMS);
+        } else if (/^\/(login|metrics|instruments|eval\/ticks|users\/[^/]+\/(alerts|rules(?:\/[^/]+(?:\/backtest)?)?))$/.test(req.url.split('?')[0])) {
+            proxyAPI(req, res, path === '/eval/ticks' ? worker : api, upstreamTimeoutMS);
         } else {
             serveFile(req, res, path, publicDirectory).catch(() => {
                 problem(req, res, 500, 'The frontend could not load this asset.');
             });
         }
     });
+}
+
+function readOrigin(name, fallback) {
+    const url = new URL(process.env[name] || fallback);
+    if (!['http:', 'https:'].includes(url.protocol) || url.href !== url.origin + '/') {
+        throw new Error(name + ' must be an HTTP or HTTPS origin.');
+    }
+    return url;
 }
 
 function readPort(name, fallback, min) {
@@ -220,13 +230,11 @@ function readPort(name, fallback, min) {
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
     try {
         const frontendPort = readPort('FRONTEND_PORT', DEFAULT_FRONTEND_PORT, 0);
-        const api = new URL(process.env.API_URL || DEFAULT_API);
-        if (!['http:', 'https:'].includes(api.protocol) || api.href !== api.origin + '/') {
-            throw new Error('API_URL must be an HTTP or HTTPS origin.');
-        }
+        const api = readOrigin('API_URL', DEFAULT_API);
+        const worker = readOrigin('WORKER_URL', DEFAULT_WORKER);
         const host = process.env.FRONTEND_HOST || LOOPBACK;
         const hostPort = readPort('FRONTEND_HOST_PORT', undefined, 0);
-        const server = createFrontendServer({ api, hostPort });
+        const server = createFrontendServer({ api, worker, hostPort });
         server.once('error', () => {
             console.error('Unable to bind the frontend listener.');
             process.exitCode = 1;

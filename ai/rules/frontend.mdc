@@ -15,7 +15,7 @@ Help traders create rules, see active rules and inspect recent alerts with minim
 - Use the Web API OpenAPI contract as the source of truth. Regenerate any browser bindings from it. Keep generated files free of manual edits.
 - Keep network calls, path and query serialization and JSON error handling in the API client module. Views consume feature functions and render their results.
 - Call the real backend for implemented operations. Test doubles belong in tests. Use the same origin for the browser and its API requests.
-- Keep the selected user in one place. Support the public rules API without a login. Keep provider keys and the eval bearer token out of the browser.
+- Keep the selected user in one place. Support the public rules API without a login. Keep provider keys out of the browser.
 - Keep draft and filter state local to the feature. Discard stale responses after a user, filter or page change. Refresh affected lists after mutations and disable repeated submissions while pending.
 - Filter alerts by detection time. When polling with inclusive `since`, deduplicate by `alert_id` and retain distinct firings of the same rule.
 

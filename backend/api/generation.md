@@ -12,6 +12,6 @@ The `go.mod` tool directive selects ogen v1.27.0.
   under `.local/api-docs/`. Serve only that directory when previewing the documentation.
 
 Keep the source, bundle and generated Go package in sync. The `WebAPIHandler`
-interface groups user and catalog operations. The `RulesWorkerHandler` interface
-handles evaluation ticks. The generated server takes a combined handler and a
-security handler for the evaluation token.
+interface groups user and catalog operations. Only the Rules Worker implements
+`RulesWorkerHandler`. The frontend proxy routes `POST /eval/ticks` to that worker,
+where batches and WebSocket quotes use the same processor.

@@ -27,6 +27,7 @@ type Client struct {
 	URL    string
 	Key    string
 	Logger *slog.Logger
+	Now    func() time.Time
 }
 
 type source func(context.Context) ([]string, error)
@@ -37,6 +38,9 @@ type subscriptions map[string]bool
 func (c Client) Run(ctx context.Context, symbols func(context.Context) ([]string, error), process func(context.Context, []stream.Tick) error) error {
 	if c.Logger == nil {
 		c.Logger = slog.Default()
+	}
+	if c.Now == nil {
+		c.Now = time.Now
 	}
 	if c.URL == "" {
 		c.URL = endpoint
@@ -98,7 +102,7 @@ func (c Client) session(ctx context.Context, cfg *websocket.Config, active subsc
 	conn.MaxPayloadBytes = 1 << 20
 	ctx, stop := context.WithCancel(ctx)
 	events := make(chan message)
-	go receive(ctx, conn, events)
+	go receive(ctx, conn, events, c.Now)
 	defer func() {
 		stop()
 		if err := conn.SetWriteDeadline(time.Now().Add(time.Second)); err != nil {
@@ -158,6 +162,8 @@ func (c Client) session(ctx context.Context, cfg *websocket.Config, active subsc
 			}
 			err := msg.deliver(ctx, process)
 			switch {
+			case errors.Is(err, stream.ErrCorrection):
+				c.Logger.Debug("Skipped closed candle correction")
 			case errors.Is(err, stream.ErrInvalid), errors.Is(err, stream.ErrOrder):
 				c.Logger.Warn("Discarded invalid or late feed quote")
 			case err != nil:
@@ -168,11 +174,15 @@ func (c Client) session(ctx context.Context, cfg *websocket.Config, active subsc
 	}
 }
 
-func receive(ctx context.Context, conn *websocket.Conn, out chan<- message) {
+func receive(ctx context.Context, conn *websocket.Conn, out chan<- message, now func() time.Time) {
 	defer close(out)
 	for ctx.Err() == nil {
-		var msg message
-		if conn.SetReadDeadline(time.Now().Add(2*heartbeat)) != nil || websocket.JSON.Receive(conn, &msg) != nil {
+		var raw []byte
+		if conn.SetReadDeadline(time.Now().Add(2*heartbeat)) != nil || websocket.Message.Receive(conn, &raw) != nil {
+			return
+		}
+		msg := message{receivedAt: now().UTC()}
+		if json.Unmarshal(raw, &msg) != nil {
 			return
 		}
 		select {
@@ -238,12 +248,13 @@ func send(conn *websocket.Conn, action string, names []string) error {
 }
 
 type message struct {
-	Event     string
-	Status    string
-	Fails     []struct{ Symbol string }
-	Symbol    string
-	Timestamp *int64
-	Price     json.Number
+	Event      string
+	Status     string
+	Fails      []struct{ Symbol string }
+	Symbol     string
+	Timestamp  *int64
+	Price      json.Number
+	receivedAt time.Time
 }
 
 func (m message) deliver(ctx context.Context, process sink) error {
@@ -254,7 +265,10 @@ func (m message) deliver(ctx context.Context, process sink) error {
 	if err != nil || price.Exponent() < -1000 || price.Exponent() > 1000 {
 		return stream.ErrInvalid
 	}
-	tick := stream.Tick{Symbol: m.Symbol, Price: price, Timestamp: time.Unix(*m.Timestamp, 0).UTC()}
+	tick := stream.Tick{
+		Symbol: m.Symbol, Price: price,
+		Timestamp: time.Unix(*m.Timestamp, 0).UTC(), ReceivedAt: m.receivedAt,
+	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	for delay := 100 * time.Millisecond; ctx.Err() == nil; delay = min(delay*2, time.Second) {

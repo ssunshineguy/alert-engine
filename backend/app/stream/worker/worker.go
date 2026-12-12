@@ -52,6 +52,9 @@ func (w Worker) Process(ctx context.Context, ticks []stream.Tick) error {
 		if strings.TrimSpace(t.Symbol) == "" || strings.ContainsRune(t.Symbol, 0) || len(t.Symbol) > 1024 || t.Price.Exponent() < -16383 || t.Price.Exponent() > 131071 {
 			return stream.ErrInvalid
 		}
+		if !t.ReceivedAt.IsZero() && t.Timestamp.Before(t.ReceivedAt.Truncate(time.Minute)) {
+			return stream.ErrCorrection
+		}
 		if _, ok := first[t.Symbol]; !ok {
 			first[t.Symbol] = t
 		}
@@ -60,6 +63,10 @@ func (w Worker) Process(ctx context.Context, ticks []stream.Tick) error {
 		for i, t := range ticks {
 			state := b.States[t.Symbol]
 			if t.Timestamp.Before(state.Timestamp) {
+				// A live quote can follow a more precise eval timestamp in the same minute.
+				if !t.ReceivedAt.IsZero() && t.Timestamp.Truncate(time.Minute).Equal(state.Timestamp.Truncate(time.Minute)) {
+					continue
+				}
 				return stream.OrderError{Index: i}
 			}
 			state.Timestamp = t.Timestamp
@@ -76,6 +83,10 @@ func (w Worker) evaluate(ctx context.Context, b Batch, ticks []stream.Tick, save
 			return err
 		}
 		state := b.States[t.Symbol]
+		triggeredAt := t.ReceivedAt
+		if triggeredAt.IsZero() {
+			triggeredAt = t.Timestamp
+		}
 		rules := b.Rules[t.Symbol]
 		next := make(map[string]bool, len(rules))
 		for _, rule := range rules {
@@ -87,7 +98,7 @@ func (w Worker) evaluate(ctx context.Context, b Batch, ticks []stream.Tick, save
 			match := rule.Condition.Match(t.Price, previous)
 			next[rule.ID] = match
 			if match && !wasTrue {
-				alerts = append(alerts, stream.Alert{RuleID: rule.ID, Symbol: t.Symbol, Price: t.Price, TriggeredAt: t.Timestamp, DetectedAt: w.Now().UTC()})
+				alerts = append(alerts, stream.Alert{RuleID: rule.ID, Symbol: t.Symbol, Price: t.Price, TriggeredAt: triggeredAt, DetectedAt: w.Now().UTC()})
 				if len(alerts) == limit {
 					if err := save(alerts); err != nil {
 						return err

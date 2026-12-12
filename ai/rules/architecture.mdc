@@ -23,13 +23,13 @@ Keep shared packages independent of the services using them. Keep generated type
 
 ## Daily data
 
-- Use closed `1day` candles from REST. For each symbol, select the last N trading days by available candle dates. Align API indicators by date and use the close for `price`. Fetch earlier observations as needed for crossings and return only in-window firings with the candle date.
+- Use closed `1day` candles from REST. For each symbol, select the last N trading days by available candle dates. Select the requested `output` before evaluation. The default MACD line is `macd` and the default Bollinger line is `upper_band`. Reject invalid known outputs at rule creation. Align API indicators by date and use the close for `price`. Fetch earlier observations as needed for crossings and return only in-window firings with the candle date.
 - Share the engine's 610 credits per minute across all data sources and users. Count each endpoint call. On HTTP 429 wait until the next minute before retrying.
 - For fundamentals, resolve `field` through object keys and zero-based array indices. Use the same current snapshot for every backtest day. A missing path makes its comparison false. Keep daily prices current to the latest trading day and fundamentals at most one day old.
 
 ## Tick transport
 
-For stream levels, feed WebSocket ticks and authenticated `POST /eval/ticks` batches into the same Rules Worker path. Evaluate every tick against its symbol's rules. Use event timestamps. For `EVAL:` symbols, skip subscriptions and REST warm-up. The first tick in the next interval closes the previous candle.
+Serve public `POST /eval/ticks` only in the Rules Worker process that consumes WebSocket ticks. Route both sources to the same processor. The frontend proxy forwards this path directly to the worker. Evaluate every tick against its symbol's rules. For WebSocket alerts, capture receipt time before queueing and retain it across retries. The provider minute identifies a candle. A quote for a closed minute is a correction and cannot trigger a fresh price alert. For `EVAL:` symbols, use the submitted timestamp and skip subscriptions and REST warm-up. The first tick in the next interval closes the previous candle.
 
 Preserve order per symbol. Check the entire batch against the last committed timestamps and earlier ticks in the request. A backward timestamp rejects the batch with 400 and leaves memory and storage unchanged. Return 200 only after processing all ticks and committing the resulting state and alerts. Alerts must then be immediately readable.
 
@@ -63,6 +63,6 @@ These are targets. Record implementation and observed verification together as e
 | --- | --- | --- |
 | Daily rules and backtests | Evaluate recursively nested `all` and `any` with comparisons between operands on each symbol independently. Backtests leave live alerts and state untouched. | Compare exact symbol/date pairs across instruments with different trading calendars. Repeat the request and check live state. |
 | One alert per firing | Fire on the first true result per rule and symbol. Rearm only after false. For `crosses_above` require previous `left <= right` and current `left > right`. Reverse both comparisons for `crosses_below`. A crossing needs a previous observation. | For `price > 100`, replay `99 → 101 → 102 → 100 → 101` and expect two firings. Test equality on the prior observation and a first tick already above the threshold. |
-| Stream recovery | Commit alert rows and the state needed for the next evaluation together. Restore per-symbol progress, prior operands, condition state and any candle and indicator state. Use event time for `triggered_at` and detection time for `detected_at`. | Kill the process after a firing, restart and verify no duplicate while true, correct rearming, preserved eval order and live stream recovery within 30 seconds. |
+| Stream recovery | Commit alert rows and the state needed for the next evaluation together. Restore per-symbol progress, prior operands, condition state and any candle and indicator state. Use WebSocket receipt time or the submitted eval timestamp for `triggered_at` and detection time for `detected_at`. | Kill the process after a firing, restart and verify no duplicate while true, correct rearming, preserved eval order and live stream recovery within 30 seconds. |
 | Stream scale | Index rules by symbol and bound memory. | Measure latency under load against the sub-second target. Check missing, extra and duplicate firings. |
 | News | Track each news item independently for each matching rule and symbol. | Fetch the same item twice and then a new item. Expect two alerts. |

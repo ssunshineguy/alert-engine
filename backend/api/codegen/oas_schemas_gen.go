@@ -21,7 +21,8 @@ type Alert struct {
 	AlertID string `json:"alert_id"`
 	RuleID  RuleId `json:"rule_id"`
 	Symbol  Symbol `json:"symbol"`
-	// UTC event time of the triggering tick or candle.
+	// UTC time of WebSocket receipt, evaluation tick timestamp or daily candle close. The minute reported
+	// by the WebSocket provider identifies the candle.
 	TriggeredAt time.Time `json:"triggered_at"`
 	// UTC time when the engine detected the firing. Used for filtering and ordering.
 	DetectedAt time.Time   `json:"detected_at"`
@@ -496,31 +497,6 @@ func (s *ErrorResponse) SetError(val string) {
 	s.Error = val
 }
 
-type EvalBearer struct {
-	Token string
-	Roles []string
-}
-
-// GetToken returns the value of Token.
-func (s *EvalBearer) GetToken() string {
-	return s.Token
-}
-
-// GetRoles returns the value of Roles.
-func (s *EvalBearer) GetRoles() []string {
-	return s.Roles
-}
-
-// SetToken sets the value of Token.
-func (s *EvalBearer) SetToken(val string) {
-	s.Token = val
-}
-
-// SetRoles sets the value of Roles.
-func (s *EvalBearer) SetRoles(val []string) {
-	s.Roles = val
-}
-
 // Ref: #/components/schemas/FieldOperand
 type FieldOperand struct {
 	// Endpoint followed by a dotted JSON path. Numeric segments are zero-based array indices. Index 0
@@ -540,14 +516,19 @@ func (s *FieldOperand) SetField(val string) {
 }
 
 // Indicators use closed candles. Supply any indicator-specific Twelve Data parameters alongside `name`
-// and `interval`. Use `roc` for percentage change. Unsupported intervals return HTTP 400 with a
-// reason.
+// and `interval`. Use `roc` for percentage change. Unsupported intervals and invalid output names for
+// known indicators return HTTP 400 with a reason. For other indicators the engine checks the selected
+// line when it reads the provider response.
 // Ref: #/components/schemas/Indicator
 type Indicator struct {
 	// Twelve Data indicator name. Only 1day indicators can produce alerts or run backtests.
 	Name string `json:"name"`
 	// Use 1day for daily rules or 1min, 5min and 1h for the stream.
 	Interval IndicatorInterval `json:"interval"`
+	// Select a line by its name in the market data response. For macd use macd (default), macd_signal or
+	// macd_hist. For bbands use upper_band (default), middle_band or lower_band. For sma, ema, rsi and
+	// roc, omit output or use the indicator name.
+	Output OptString `json:"output"`
 	// Lookback in candles for indicators with a period parameter.
 	TimePeriod      OptInt `json:"time_period"`
 	AdditionalProps IndicatorAdditional
@@ -561,6 +542,11 @@ func (s *Indicator) GetName() string {
 // GetInterval returns the value of Interval.
 func (s *Indicator) GetInterval() IndicatorInterval {
 	return s.Interval
+}
+
+// GetOutput returns the value of Output.
+func (s *Indicator) GetOutput() OptString {
+	return s.Output
 }
 
 // GetTimePeriod returns the value of TimePeriod.
@@ -581,6 +567,11 @@ func (s *Indicator) SetName(val string) {
 // SetInterval sets the value of Interval.
 func (s *Indicator) SetInterval(val IndicatorInterval) {
 	s.Interval = val
+}
+
+// SetOutput sets the value of Output.
+func (s *Indicator) SetOutput(val OptString) {
+	s.Output = val
 }
 
 // SetTimePeriod sets the value of TimePeriod.
@@ -2230,34 +2221,6 @@ func (*TooManyRequestsHeaders) listMetricsRes()     {}
 func (*TooManyRequestsHeaders) listRulesRes()       {}
 func (*TooManyRequestsHeaders) loginUserRes()       {}
 func (*TooManyRequestsHeaders) submitTicksRes()     {}
-
-// UnauthorizedHeaders wraps ErrorResponse with response headers.
-type UnauthorizedHeaders struct {
-	XRequestID RequestId
-	Response   ErrorResponse
-}
-
-// GetXRequestID returns the value of XRequestID.
-func (s *UnauthorizedHeaders) GetXRequestID() RequestId {
-	return s.XRequestID
-}
-
-// GetResponse returns the value of Response.
-func (s *UnauthorizedHeaders) GetResponse() ErrorResponse {
-	return s.Response
-}
-
-// SetXRequestID sets the value of XRequestID.
-func (s *UnauthorizedHeaders) SetXRequestID(val RequestId) {
-	s.XRequestID = val
-}
-
-// SetResponse sets the value of Response.
-func (s *UnauthorizedHeaders) SetResponse(val ErrorResponse) {
-	s.Response = val
-}
-
-func (*UnauthorizedHeaders) submitTicksRes() {}
 
 // UnavailableHeaders wraps ErrorResponse with response headers.
 type UnavailableHeaders struct {

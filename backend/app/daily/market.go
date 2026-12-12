@@ -124,7 +124,7 @@ func (m market) series(ctx context.Context, conn Database, symbol, cutoff string
 
 func (m market) fetch(ctx context.Context, symbol, cutoff string, size int, ind condition.Indicator) (result observations, resultErr error) {
 	path, field := ind.Name, ind.Name
-	output, explicit := ind.Params["output"]
+	output, selected := ind.Output()
 	q := url.Values{"symbol": {symbol}, "interval": {"1day"}, "outputsize": {strconv.Itoa(size)}, "end_date": {cutoff + "T23:59:59"}}
 	if path == "" {
 		path, field = "time_series", "close"
@@ -135,10 +135,8 @@ func (m market) fetch(ctx context.Context, symbol, cutoff string, size int, ind 
 			}
 			q.Set(k, v)
 		}
-		if explicit {
+		if selected {
 			field = output
-		} else if field == "bbands" {
-			field = "middle_band"
 		}
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, m.endpoint+"/"+path+"?"+q.Encode(), nil)
@@ -165,7 +163,7 @@ func (m market) fetch(ctx context.Context, symbol, cutoff string, size int, ind 
 	if err != nil {
 		return nil, ErrUnavailable
 	}
-	return decodeSeries(raw, symbol, field, cutoff, size, explicit)
+	return decodeSeries(raw, symbol, field, cutoff, size, selected)
 }
 
 var marketNumber = regexp.MustCompile(`^[+-]?[0-9]+(\.[0-9]+)?$`)
@@ -180,7 +178,7 @@ func providerError(code int) error {
 	return nil
 }
 
-func decodeSeries(raw []byte, symbol, field, cutoff string, size int, explicit bool) (observations, error) {
+func decodeSeries(raw []byte, symbol, field, cutoff string, size int, selected bool) (observations, error) {
 	var response struct {
 		Code   int
 		Status string
@@ -212,7 +210,7 @@ func decodeSeries(raw []byte, symbol, field, cutoff string, size int, explicit b
 			return nil, ErrUnavailable
 		}
 		rawValue := row[field]
-		if rawValue == nil && explicit {
+		if rawValue == nil && selected {
 			return nil, errors.Join(ErrUnsupported, errors.New("check the indicator output field"))
 		}
 		if rawValue == nil && len(row) == 2 && field != "close" {

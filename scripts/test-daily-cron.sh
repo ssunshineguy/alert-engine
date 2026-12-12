@@ -5,7 +5,7 @@ set -euo pipefail
 unset MAKEFLAGS MAKEOVERRIDES MFLAGS GNUMAKEFLAGS
 temp=$(mktemp -d)
 export COMPOSE_PROJECT_NAME="daily-cron-test-$(openssl rand -hex 8)"
-export DB_SECRET_DIR="$temp/db" PG_HOST_PORT=0 API_HOST_PORT=0 LOG_LEVEL=info
+export DB_SECRET_DIR="$temp/db" PG_HOST_PORT=0 API_HOST_PORT=0 WORKER_HOST_PORT=0 FRONTEND_HOST_PORT=0 LOG_LEVEL=info
 export TWELVE_DATA_KEY_FILE="$temp/key" DAILY_CRON_UID="$(id -u)"
 compose=(docker compose -f compose.yaml)
 cleanup() {

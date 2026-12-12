@@ -1,4 +1,4 @@
-// Command rules-worker processes WebSocket quotes and authenticated evaluation batches.
+// Command rules-worker processes WebSocket quotes and public evaluation batches.
 package main
 
 import (

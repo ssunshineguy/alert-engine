@@ -2,7 +2,9 @@ title: Indicator
 description: |
   Indicators use closed candles. Supply any indicator-specific Twelve Data
   parameters alongside `name` and `interval`. Use `roc` for percentage change.
-  Unsupported intervals return HTTP 400 with a reason.
+  Unsupported intervals and invalid output names for known indicators return
+  HTTP 400 with a reason. For other indicators the engine checks the
+  selected line when it reads the provider response.
 type: object
 additionalProperties: true
 required: [name, interval]
@@ -18,6 +20,15 @@ properties:
     enum: [1day, 1min, 5min, 1h]
     description: Use 1day for daily rules or 1min, 5min and 1h for the stream.
     example: 1day
+  output:
+    type: string
+    minLength: 1
+    description: |
+      Select a line by its name in the market data response. For macd use
+      macd (default), macd_signal or macd_hist. For bbands use upper_band
+      (default), middle_band or lower_band. For sma, ema, rsi and roc,
+      omit output or use the indicator name.
+    example: macd_signal
   time_period:
     type: integer
     minimum: 1

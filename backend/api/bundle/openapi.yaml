@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Alert Engine API
-  version: 0.2.0
+  version: 0.3.0
   description: |
     Define one market rule for one or more symbols. Run it against daily candles
     or read the alerts it produces on a live stream.
@@ -18,7 +18,7 @@ info:
     **Access.** The web app calls `POST /login` to create or reuse a login.
     API clients can use the login directly as `user_id` without signing in.
     Anyone who knows the login can read and change its rules and read its alerts.
-    Only `POST /eval/ticks` requires a bearer token.
+    `POST /eval/ticks` is public. Ticks for a market symbol share its live state.
 
     Send an optional `X-Request-ID` to correlate a call with its response.
     The service returns the accepted ID or generates one. Errors contain
@@ -149,6 +149,21 @@ paths:
                             name: sma
                             interval: 1day
                             time_period: 20
+              signal:
+                summary: Compare the MACD signal line with zero
+                value:
+                  name: Daily MACD signal above zero
+                  symbols:
+                    - AAPL
+                  condition:
+                    left:
+                      indicator:
+                        name: macd
+                        interval: 1day
+                        output: macd_signal
+                    op: gt
+                    right:
+                      value: 0
               multiSymbol:
                 summary: A separate crossing for each symbol
                 value:
@@ -460,7 +475,10 @@ paths:
         - Evaluation
       summary: Submit a batch of evaluation ticks
       description: |
-        Send ticks through the same Rules Worker processing as WebSocket ticks.
+        Send evaluation ticks without authentication. Use Content-Type application/json.
+        A batch may include market symbols and EVAL: symbols. Both use the same
+        Rules Worker evaluation code. Submitting a market symbol updates its live
+        state. Use a separate deployment for evaluation if isolation is required.
         For each symbol, timestamps must never move backwards relative to
         committed ticks or earlier ticks in the batch. Equal timestamps are valid.
         On HTTP 400 the entire batch is rejected, including any valid prefix.
@@ -471,8 +489,6 @@ paths:
 
         HTTP 200 means every tick has been evaluated and the resulting state
         and alerts have been saved. The alerts can be read immediately.
-      security:
-        - EvalBearer: []
       requestBody:
         required: true
         content:
@@ -501,8 +517,6 @@ paths:
                 accepted: 2
         '400':
           $ref: '#/components/responses/InvalidTicks'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
         '413':
           $ref: '#/components/responses/PayloadTooLarge'
         '415':
@@ -615,11 +629,6 @@ paths:
         default:
           $ref: '#/components/responses/UnexpectedError'
 components:
-  securitySchemes:
-    EvalBearer:
-      type: http
-      scheme: bearer
-      description: Evaluation token issued by the organizer. Only required for tick submission.
   schemas:
     RequestId:
       title: RequestId
@@ -741,7 +750,9 @@ components:
       description: |
         Indicators use closed candles. Supply any indicator-specific Twelve Data
         parameters alongside `name` and `interval`. Use `roc` for percentage change.
-        Unsupported intervals return HTTP 400 with a reason.
+        Unsupported intervals and invalid output names for known indicators return
+        HTTP 400 with a reason. For other indicators the engine checks the
+        selected line when it reads the provider response.
       type: object
       additionalProperties: true
       required:
@@ -763,6 +774,15 @@ components:
             - 1h
           description: Use 1day for daily rules or 1min, 5min and 1h for the stream.
           example: 1day
+        output:
+          type: string
+          minLength: 1
+          description: |
+            Select a line by its name in the market data response. For macd use
+            macd (default), macd_signal or macd_hist. For bbands use upper_band
+            (default), middle_band or lower_band. For sma, ema, rsi and roc,
+            omit output or use the indicator name.
+          example: macd_signal
         time_period:
           type: integer
           minimum: 1
@@ -1003,7 +1023,9 @@ components:
         triggered_at:
           type: string
           format: date-time
-          description: UTC event time of the triggering tick or candle.
+          description: |
+            UTC time of WebSocket receipt, evaluation tick timestamp or daily candle close.
+            The minute reported by the WebSocket provider identifies the candle.
         detected_at:
           type: string
           format: date-time
@@ -1342,14 +1364,3 @@ components:
             $ref: '#/components/schemas/ErrorResponse'
           example:
             error: 'ticks[1]: EVAL:A timestamp 2026-12-12T15:00:00.100Z is before the previous tick'
-    Unauthorized:
-      description: The bearer token is missing or invalid.
-      headers:
-        X-Request-Id:
-          $ref: '#/components/headers/RequestId'
-      content:
-        application/json:
-          schema:
-            $ref: '#/components/schemas/ErrorResponse'
-          example:
-            error: A valid evaluation bearer token is required.

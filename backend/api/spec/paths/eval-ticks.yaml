@@ -7,7 +7,10 @@ post:
   tags: [Evaluation]
   summary: Submit a batch of evaluation ticks
   description: |
-    Send ticks through the same Rules Worker processing as WebSocket ticks.
+    Send evaluation ticks without authentication. Use Content-Type application/json.
+    A batch may include market symbols and EVAL: symbols. Both use the same
+    Rules Worker evaluation code. Submitting a market symbol updates its live
+    state. Use a separate deployment for evaluation if isolation is required.
     For each symbol, timestamps must never move backwards relative to
     committed ticks or earlier ticks in the batch. Equal timestamps are valid.
     On HTTP 400 the entire batch is rejected, including any valid prefix.
@@ -18,8 +21,6 @@ post:
 
     HTTP 200 means every tick has been evaluated and the resulting state
     and alerts have been saved. The alerts can be read immediately.
-  security:
-    - EvalBearer: []
   requestBody:
     required: true
     content:
@@ -48,8 +49,6 @@ post:
             accepted: 2
     '400':
       $ref: ../components/responses/InvalidTicks.yaml
-    '401':
-      $ref: ../components/responses/Unauthorized.yaml
     '413':
       $ref: ../components/responses/PayloadTooLarge.yaml
     '415':

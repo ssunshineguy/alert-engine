@@ -12,7 +12,7 @@ import (
 
 var (
 	rn13AllowedHeaders = map[string]string{
-		"POST": "Authorization,Content-Type,X-Request-Id",
+		"POST": "Content-Type,X-Request-Id",
 	}
 	rn10AllowedHeaders = map[string]string{
 		"GET": "X-Request-Id",
