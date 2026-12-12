@@ -6,7 +6,7 @@ The `go.mod` tool directive selects ogen v1.27.0.
 - Edit `backend/api/spec/openapi.yaml` and its path and component files.
 - Run `make gen` to lint the sources, bundle them into `backend/api/bundle/openapi.yaml`
   and regenerate the Go client, server and types in `backend/api/codegen/`.
-  The generator settings live in `backend/build/openapi/`.
+  The generator settings live in `build/openapi/`.
 - Run `go build -mod=readonly ./...` to compile the generated package with the module.
 - Run `make api-docs` to produce the local Redoc page and a copy of the bundled YAML
   under `.local/api-docs/`. Serve only that directory when previewing the documentation.

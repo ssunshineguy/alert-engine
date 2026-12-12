@@ -28,7 +28,7 @@ services:
   migrate:
     build:
       context: .
-      dockerfile: backend/build/Dockerfile
+      dockerfile: build/Dockerfile
     environment:
       PGHOST: postgres
       PGPORT: "5432"
@@ -50,7 +50,7 @@ services:
   rules-worker:
     build:
       context: .
-      dockerfile: backend/build/Dockerfile
+      dockerfile: build/Dockerfile
       target: rules-worker
     user: "${WORKER_UID:-65532}:65532"
     environment:
@@ -86,7 +86,7 @@ services:
   daily-cron:
     build:
       context: .
-      dockerfile: backend/build/Dockerfile
+      dockerfile: build/Dockerfile
       target: daily-cron
     user: "${DAILY_CRON_UID:-65532}:65532"
     environment:
@@ -112,7 +112,7 @@ services:
   news-worker:
     build:
       context: .
-      dockerfile: backend/build/Dockerfile
+      dockerfile: build/Dockerfile
       target: news-worker
     user: "${WORKER_UID:-65532}:65532"
     environment:
@@ -161,7 +161,7 @@ services:
   api:
     build:
       context: .
-      dockerfile: backend/build/api.Dockerfile
+      dockerfile: build/api.Dockerfile
     user: "${API_UID:-65532}:65532"
     environment:
       API_ADDR: ":8080"

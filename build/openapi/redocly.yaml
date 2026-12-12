@@ -1,0 +1,10 @@
+apis:
+  alert-engine:
+    root: ../../backend/api/spec/openapi.yaml
+    output: ../../backend/api/bundle/openapi.yaml
+
+extends:
+  - recommended
+rules:
+  # No distribution license has been selected for this API.
+  info-license: off

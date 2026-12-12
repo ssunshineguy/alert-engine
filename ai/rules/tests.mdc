@@ -1,6 +1,6 @@
 ---
 description: Tests and verification for all code, including Python and tooling
-globs: "**/*.go,**/*.py,**/*.sql,backend/tests/**,**/scripts/**,Makefile,backend/Makefile,backend/build/**,**/Dockerfile,compose.yaml"
+globs: "**/*.go,**/*.py,**/*.sql,backend/tests/**,**/scripts/**,Makefile,backend/Makefile,build/**,**/Dockerfile,compose.yaml"
 paths:
   - "**/*.go"
   - "**/*.py"
@@ -9,7 +9,7 @@ paths:
   - "**/scripts/**"
   - Makefile
   - backend/Makefile
-  - "backend/build/**"
+  - "build/**"
   - "**/Dockerfile"
   - compose.yaml
 alwaysApply: false

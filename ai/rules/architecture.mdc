@@ -19,7 +19,7 @@ This repository starts with engineering guidance. The boundaries below describe 
 | Market data | Normalize Twelve Data REST responses and, for streaming, WebSocket messages. Share credit accounting and cache identical data requests across users. |
 | PostgreSQL | Own parameterized SQL, transactions, error classification and row mapping. Define storage interfaces at the consuming boundary. |
 
-Keep shared packages independent of the services using them. Keep generated types at their transport boundary. Prefer `app/<domain>/{controller,service,repository,worker}` where these responsibilities exist. Require reproducible measurements for index or transport experiments.
+Keep shared packages independent of the services using them. Keep generated types at their transport boundary. Keep each executable in `backend/{api,daily_worker,news_worker,stream_worker}` with its own adapters. Put reusable code in `backend/library` and the migration command in `db/migrate`. Require reproducible measurements for index or transport experiments.
 
 ## Daily data
 
