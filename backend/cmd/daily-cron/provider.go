@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"alert-engine/backend/app/daily"
 )
@@ -37,37 +37,27 @@ type candle struct {
 type provider struct {
 	client        *http.Client
 	key, endpoint string
-	next          time.Time
-	conn          *pgx.Conn
+	pool          *pgxpool.Pool
 }
 
 func (p *provider) block(ctx context.Context) error {
-	if p.conn == nil {
+	if p.pool == nil {
 		return errLimit
 	}
-	return errors.Join(errLimit, daily.Block(ctx, p.conn))
+	return errors.Join(errLimit, daily.Block(ctx, p.pool))
 }
 
-// A single serial caller spaces all requests at least 100ms apart (600/minute).
 func (p *provider) get(ctx context.Context, path string, q url.Values) (result []byte, resultErr error) {
-	if delay := time.Until(p.next); delay > 0 {
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-time.After(delay):
-		}
-	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.endpoint+path+"?"+q.Encode(), nil)
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("Authorization", "apikey "+p.key)
-	if p.conn != nil {
-		if err := daily.Reserve(ctx, p.conn); err != nil {
+	if p.pool != nil {
+		if err := daily.Reserve(ctx, p.pool); err != nil {
 			return nil, err
 		}
 	}
-	p.next = time.Now().Add(100 * time.Millisecond)
 	resp, err := p.client.Do(req)
 	if err != nil {
 		return nil, err

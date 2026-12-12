@@ -4,9 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -68,19 +71,11 @@ func TestProviderErrors(t *testing.T) {
 	}
 }
 
-func TestCreditSpacing(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(429) }))
-	defer srv.Close()
-	p := provider{endpoint: srv.URL, client: srv.Client()}
-	before := time.Now()
-	_, err := p.fetch(t.Context(), "AAPL", before, "2026-12-11")
-	if !errors.Is(err, errLimit) || p.next.Before(before.Add(time.Minute/600)) {
-		t.Fatal("missing request limit")
-	}
-	p.next = time.Now().Add(time.Hour)
+func TestCancelledFetch(t *testing.T) {
+	p := provider{endpoint: "https://example.invalid", client: http.DefaultClient}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, err := p.fetch(ctx, "AAPL", before, "2026-12-11"); !errors.Is(err, context.Canceled) {
+	if _, err := p.fetch(ctx, "AAPL", time.Now(), "2026-12-11"); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
 }
@@ -113,4 +108,76 @@ func TestNextMinute(t *testing.T) {
 			t.Fatal("incorrect retry boundary")
 		}
 	}
+}
+
+type blockedMarket struct {
+	started atomic.Int32
+	ready   chan struct{}
+	release chan struct{}
+}
+
+func (m *blockedMarket) RoundTrip(req *http.Request) (*http.Response, error) {
+	if m.started.Add(1) == 600 {
+		close(m.ready)
+	}
+	if m.release != nil {
+		<-m.ready
+		if req.URL.Query().Get("symbol") == "S0/USD" {
+			return &http.Response{StatusCode: 429, Body: http.NoBody}, nil
+		}
+		select {
+		case <-m.release:
+			return &http.Response{StatusCode: 503, Body: http.NoBody}, nil
+		case <-req.Context().Done():
+			return nil, req.Context().Err()
+		}
+	}
+	<-req.Context().Done()
+	return nil, req.Context().Err()
+}
+
+func TestParallelLimitAndCancellation(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	transport := &blockedMarket{ready: make(chan struct{})}
+	job := refresh{source: &provider{endpoint: "https://example.invalid", client: &http.Client{Transport: transport}}, log: slog.New(slog.DiscardHandler), pending: make(map[string]retry)}
+	items := make([]instrument, maxParallelSymbols+50)
+	for i := range items {
+		items[i].symbol = fmt.Sprintf("S%d/USD", i)
+	}
+	done := make(chan error, 1)
+	go func() { done <- job.process(ctx, store{}, items, nil, time.Now(), "") }()
+	select {
+	case <-transport.ready:
+		cancel()
+	case <-ctx.Done():
+		t.Fatalf("only %d parallel requests", transport.started.Load())
+	}
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	if got := transport.started.Load(); got != 600 {
+		t.Fatalf("started %d requests", got)
+	}
+}
+
+func TestLimitDrainsPaidRequests(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		transport := &blockedMarket{ready: make(chan struct{}), release: make(chan struct{})}
+		job := refresh{source: &provider{endpoint: "https://example.invalid", client: &http.Client{Transport: transport}}, log: slog.New(slog.DiscardHandler), pending: make(map[string]retry)}
+		items := make([]instrument, 650)
+		for i := range items {
+			items[i].symbol = fmt.Sprintf("S%d/USD", i)
+		}
+		done := make(chan error, 1)
+		go func() { done <- job.process(t.Context(), store{}, items, nil, time.Now(), "") }()
+		synctest.Wait()
+		close(transport.release)
+		if err := <-done; !errors.Is(err, errLimit) {
+			t.Fatal(err)
+		}
+		if transport.started.Load() != 600 || len(job.pending) != 599 {
+			t.Fatalf("started %d, retries %d", transport.started.Load(), len(job.pending))
+		}
+	})
 }

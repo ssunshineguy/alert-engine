@@ -113,7 +113,18 @@ func TestDailyRefresh(t *testing.T) {
 		_, _ = fmt.Fprint(w, "]}")
 	}))
 	defer srv.Close()
-	job := refresh{source: &provider{endpoint: srv.URL, client: srv.Client(), key: "fixture"}, log: slog.New(slog.NewJSONHandler(io.Discard, nil)), ny: newYork(t)}
+	pc, err := pgxpool.ParseConfig("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pc.ConnConfig = cfg.Copy()
+	pc.MaxConns = 2
+	pool, err := pgxpool.NewWithConfig(ctx, pc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	job := refresh{source: &provider{pool: pool, endpoint: srv.URL, client: srv.Client(), key: "fixture"}, log: slog.New(slog.NewJSONHandler(io.Discard, nil)), ny: newYork(t)}
 	now := time.Date(2026, 12, 12, 0, 5, 0, 0, time.UTC)
 	cycle := func() {
 		if err := job.refreshRules(ctx, cfg, now, false); err != nil {
@@ -152,23 +163,34 @@ func TestDailyRefresh(t *testing.T) {
 	if calls.Load() != 1 {
 		t.Fatal("fetched fresh candles again")
 	}
-	sql(`UPDATE alert_engine.t_rule SET symbols=ARRAY['AAA','BBB','CCC','BTC/USD']`)
+	testParallelSymbols(t, ctx, job, cfg, conn)
+	sql(`UPDATE alert_engine.t_rule SET symbols=ARRAY['AAA','BBB','BTC/USD']`)
+	firstFailed := make(chan struct{})
 	var attempts atomic.Int32
 	limited := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/exchange_schedule" {
 			w.WriteHeader(403)
 			return
 		}
-		n := attempts.Add(1)
-		if n == 1 {
-			if r.URL.Query().Get("symbol") != "AAA" {
-				t.Error("wrong symbol")
+		attempts.Add(1)
+		switch r.URL.Query().Get("symbol") {
+		case "AAA":
+			if attempts.Load() > 2 {
+				t.Error("early retry")
+				w.WriteHeader(503)
+				return
 			}
 			w.WriteHeader(503)
+			close(firstFailed)
 			return
-		}
-		if r.URL.Query().Get("symbol") != "BBB" {
-			t.Error("unexpected retry or request after 429")
+		case "BBB":
+			select {
+			case <-firstFailed:
+			case <-r.Context().Done():
+				return
+			}
+		default:
+			t.Error("unexpected symbol")
 		}
 		w.WriteHeader(429)
 	}))
@@ -327,5 +349,99 @@ func testWake(t *testing.T, parent context.Context, job refresh, cfg *pgx.ConnCo
 	cancel()
 	if err := <-stopped; !errors.Is(err, context.Canceled) {
 		t.Fatalf("listener cancellation: %v", err)
+	}
+}
+
+// More concurrent HTTP requests than pool slots, with one response held back
+// until both other symbols have committed their alerts for the same rule.
+func testParallelSymbols(t *testing.T, parent context.Context, job refresh, cfg *pgx.ConnConfig, conn *pgx.Conn) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
+	defer cancel()
+	var id string
+	if err := conn.QueryRow(ctx, `INSERT INTO alert_engine.t_rule(user_id,name,symbols,condition,mode,create_dt)
+ SELECT id,'parallel',ARRAY['X/USD','Y/USD','Z/USD','X/USD'],
+ '{"left":{"price":{}},"op":"gt","right":{"value":1}}','daily','2026-12-12 00:01Z'
+ FROM alert_engine.t_user WHERE login='daily' RETURNING id::text`).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	var arrivals atomic.Int32
+	ready := make(chan struct{})
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		symbol := r.URL.Query().Get("symbol")
+		if arrivals.Add(1) == 3 {
+			close(ready)
+		}
+		gate := ready
+		if symbol == "Z/USD" {
+			gate = release
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-gate:
+		}
+		if _, err := fmt.Fprintf(w, `{"status":"ok","meta":{"symbol":%q,"interval":"1day"},"values":[{"datetime":"2026-12-11","open":"1","high":"2","low":"1","close":"2"}]}`, symbol); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer srv.Close()
+	job.source = &provider{client: srv.Client(), endpoint: srv.URL, key: "fixture", pool: job.source.pool}
+	job.pending = nil
+	now := time.Date(2026, 12, 12, 0, 5, 0, 0, time.UTC)
+	done := make(chan error, 1)
+	go func() { defer close(done); done <- job.refreshRules(ctx, cfg, now, true) }()
+	defer func() { cancel(); <-done }()
+	count := func(want int) {
+		t.Helper()
+		tick := time.NewTicker(10 * time.Millisecond)
+		defer tick.Stop()
+		for {
+			var total, unique int
+			if err := conn.QueryRow(ctx, `SELECT count(*),count(DISTINCT a.symbol)
+ FROM alert_engine.t_alert a JOIN alert_engine.t_daily_state s USING(rule_id,symbol)
+ JOIN alert_engine.t_daily_candle c ON c.symbol=s.symbol AND c.date=s.date
+ WHERE a.rule_id=$1::text::uuid AND s.matched AND a.price=c.close`, id).Scan(&total, &unique); err != nil {
+				t.Fatal(err)
+			}
+			if total != unique || total > want {
+				t.Fatalf("expected %d different alerts, got %d for %d symbols", want, total, unique)
+			}
+			if total == want {
+				return
+			}
+			select {
+			case <-ctx.Done():
+				t.Fatalf("expected %d committed alerts, got %d", want, total)
+			case <-tick.C:
+			}
+		}
+	}
+	count(2)
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	count(3)
+	if arrivals.Load() != 3 {
+		t.Fatalf("got %d requests", arrivals.Load())
+	}
+	db := store{job.source.pool, job.log}
+	stale := dailyRule{id: id}
+	results := make(chan error, 2)
+	for range 2 {
+		go func() {
+			results <- db.commitDaily(ctx, "X/USD", stale, "2026-12-11", true, []dailyAlert{{Triggered: now, Price: "2"}})
+		}()
+	}
+	for range 2 {
+		if err := <-results; err != nil {
+			t.Fatal(err)
+		}
+	}
+	count(3)
+	if _, err := conn.Exec(ctx, `UPDATE alert_engine.t_rule SET deleted_dt=greatest(now(),create_dt) WHERE id=$1::text::uuid`, id); err != nil {
+		t.Fatal(err)
 	}
 }

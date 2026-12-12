@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"maps"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -15,6 +16,9 @@ import (
 
 // A 30-day backtest needs the preceding close to detect a crossing on day one.
 const candleWindow = 31
+
+// Concurrent symbols, independent of the shared per-minute market budget.
+const maxParallelSymbols = 600
 
 type instrument struct {
 	symbol, kind string
@@ -53,8 +57,7 @@ func (j *refresh) refreshRules(ctx context.Context, cfg *pgx.ConnConfig, now tim
 		defer stop()
 		result = errors.Join(result, conn.Close(closeCtx))
 	}()
-	j.source.conn = conn
-	defer func() { j.source.conn = nil }()
+	// Keep the session lock on a dedicated connection until all workers finish.
 	db := store{conn, j.log}
 	locked, err := db.lock(start)
 	if err != nil || !locked {
@@ -93,42 +96,116 @@ func (j *refresh) refreshRules(ctx context.Context, cfg *pgx.ConnConfig, now tim
 		}
 	}
 	j.pending = next
-	updated, failed := 0, 0
-	for _, i := range items {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		date := equityDate
-		if i.currency() {
-			date = currencyDate(now)
-		}
-		fresh, err := j.update(ctx, db, &i, now, date)
-		if err != nil {
-			if errors.Is(err, errLimit) || conn.IsClosed() || ctx.Err() != nil {
-				return err
+	return j.process(ctx, store{j.source.pool, j.log}, items, rules, now, equityDate)
+}
+
+type symbolResult struct {
+	retry   retry
+	updated bool
+	failed  int
+	limited bool
+}
+
+// Each worker owns a distinct instrument and result slot. Only the scheduler
+// mutates pending, after all workers have returned.
+func (j *refresh) process(ctx context.Context, db store, items []instrument, rules map[string][]dailyRule, now time.Time, equityDate string) error {
+	ctx = daily.WithMarketBatch(ctx)
+	results := make([]symbolResult, len(items))
+	jobs := make(chan int)
+	dispatch, stop := context.WithCancel(ctx)
+	defer stop()
+	var wg sync.WaitGroup
+	for range min(maxParallelSymbols, len(items)) {
+		wg.Go(func() {
+			for n := range jobs {
+				if ctx.Err() != nil || dispatch.Err() != nil {
+					return
+				}
+				i := items[n]
+				date := equityDate
+				if i.currency() {
+					date = currencyDate(now)
+				}
+				results[n] = j.processSymbol(ctx, db, i, rules[i.symbol], now, date)
+				if results[n].limited {
+					// Stop assigning work but let already paid requests save their results.
+					stop()
+					return
+				}
 			}
-			j.log.Warn("series unavailable", "error_type", classify(err))
-			failed++
-			next[i.symbol] = retry{date, now.Add(5 * time.Minute)}
-		} else if fresh {
+		})
+	}
+send:
+	for n := range items {
+		select {
+		case jobs <- n:
+		case <-dispatch.Done():
+			break send
+		}
+	}
+	close(jobs)
+	wg.Wait()
+	updated, failed := 0, 0
+	var result error
+	for n, r := range results {
+		if r.updated {
 			updated++
 		}
-		for _, r := range rules[i.symbol] {
-			// A failed refresh cannot establish the latest available close.
-			if r.last == "" && !fresh && (len(i.dates) == 0 || i.dates[len(i.dates)-1] < date) {
-				continue
-			}
-			if err := j.evaluate(ctx, db, i, r, date); err != nil {
-				if errors.Is(err, errLimit) || conn.IsClosed() || ctx.Err() != nil {
-					return err
-				}
-				j.log.Warn("daily rule postponed", "error_type", classify(err))
-				failed++
-			}
+		failed += r.failed
+		if r.retry.date != "" {
+			j.pending[items[n].symbol] = r.retry
 		}
+		if r.limited {
+			result = errLimit
+		}
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if result != nil {
+		return result
 	}
 	j.log.Info("daily refresh complete", "symbols", len(items), "refreshed", updated, "failed", failed)
 	return nil
+}
+
+func (j *refresh) processSymbol(ctx context.Context, db store, i instrument, rules []dailyRule, now time.Time, date string) symbolResult {
+	var r symbolResult
+	fresh, err := j.update(ctx, db, &i, now, date)
+	if err != nil {
+		if ctx.Err() != nil {
+			return r
+		}
+		if errors.Is(err, errLimit) {
+			r.limited = true
+			return r
+		}
+		j.log.Warn("series unavailable", "error_type", classify(err))
+		r.failed++
+		r.retry = retry{date, now.Add(5 * time.Minute)}
+	}
+	r.updated = fresh
+	if fresh && i.dates[len(i.dates)-1] == date {
+		r.retry = retry{date, now.Add(30 * time.Minute)}
+	}
+	for _, rule := range rules {
+		if ctx.Err() != nil {
+			break
+		}
+		// A failed refresh cannot establish the latest available close.
+		if rule.last == "" && !fresh && (len(i.dates) == 0 || i.dates[len(i.dates)-1] < date) {
+			continue
+		}
+		if err := j.evaluate(ctx, db, i, rule, date); err != nil {
+			if errors.Is(err, errLimit) {
+				r.limited = true
+				break
+			}
+			j.log.Warn("daily rule postponed", "error_type", classify(err))
+			r.failed++
+		}
+	}
+	return r
 }
 
 func (j *refresh) update(ctx context.Context, db store, i *instrument, now time.Time, date string) (bool, error) {
@@ -147,9 +224,6 @@ func (j *refresh) update(ctx context.Context, db store, i *instrument, now time.
 	}
 	for _, c := range candles {
 		i.dates = append(i.dates, c.Date)
-		if c.Date == date {
-			j.pending[i.symbol] = retry{date, now.Add(30 * time.Minute)}
-		}
 	}
 	slices.Sort(i.dates)
 	i.dates = slices.Compact(i.dates)

@@ -8,8 +8,9 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+
+	"alert-engine/backend/app/daily"
 )
 
 func classify(err error) string {
@@ -35,7 +36,7 @@ func classify(err error) string {
 }
 
 type store struct {
-	conn *pgx.Conn
+	conn daily.Database
 	log  *slog.Logger
 }
 
