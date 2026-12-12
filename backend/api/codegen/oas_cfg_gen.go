@@ -13,10 +13,10 @@ import (
 )
 
 var regexMap = map[string]ogenregex.Regexp{
-	"\\S":                      ogenregex.MustCompile("\\S"),
-	"^[A-Za-z0-9._-]+$":        ogenregex.MustCompile("^[A-Za-z0-9._-]+$"),
-	"^[^.\\s]+(\\.[^.\\s]+)+$": ogenregex.MustCompile("^[^.\\s]+(\\.[^.\\s]+)+$"),
-	"^[a-z][a-z0-9_]*$":        ogenregex.MustCompile("^[a-z][a-z0-9_]*$"),
+	"\\S":                                  ogenregex.MustCompile("\\S"),
+	"^[A-Za-z0-9._-]+$":                    ogenregex.MustCompile("^[A-Za-z0-9._-]+$"),
+	"^[a-z][a-z0-9_]*$":                    ogenregex.MustCompile("^[a-z][a-z0-9_]*$"),
+	"^[a-z][a-z0-9_]{0,63}(\\.[^.\\s]+)+$": ogenregex.MustCompile("^[a-z][a-z0-9_]{0,63}(\\.[^.\\s]+)+$"),
 }
 
 type (

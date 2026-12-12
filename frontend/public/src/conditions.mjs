@@ -49,7 +49,7 @@ export function canBacktest(rule) {
         if (children) return children.every(supported);
         if (node.news) return false;
         return [node.left, node.right].every(operand =>
-            'price' in operand || 'value' in operand || operand.indicator?.interval === '1day');
+            'price' in operand || 'value' in operand || 'field' in operand || operand.indicator?.interval === '1day');
     }
     return !rule.symbols.some(symbol => symbol.startsWith('EVAL:')) && supported(rule.condition);
 }

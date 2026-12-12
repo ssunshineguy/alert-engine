@@ -14,7 +14,7 @@ import (
 )
 
 // ErrUnsupported identifies rules that cannot be replayed over daily candles.
-var ErrUnsupported = errors.New("use price or 1day indicators on market symbols for backtests")
+var ErrUnsupported = errors.New("use prices, fundamental fields or 1day indicators on market symbols for backtests")
 
 // ErrUnavailable signals incomplete history or a market data outage.
 var ErrUnavailable = errors.New("daily observations unavailable")
@@ -63,6 +63,9 @@ func Evaluate(rule *condition.Condition, series []Day, start int, matched bool) 
 		hit := rule.MatchDaily(day.Obs, prev)
 		if hit && !matched {
 			values := map[string]decimal.Decimal{"price": day.Obs.Price}
+			for path, value := range day.Obs.Fields {
+				values[path] = value
+			}
 			for key, label := range labels {
 				if v, ok := day.Obs.Indicators[key]; ok {
 					values[label] = v

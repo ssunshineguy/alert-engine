@@ -4060,6 +4060,8 @@ func (s *RuleMode) Decode(d *jx.Decoder) error {
 		*s = RuleModeStream
 	case RuleModeDaily:
 		*s = RuleModeDaily
+	case RuleModeNews:
+		*s = RuleModeNews
 	default:
 		*s = RuleMode(v)
 	}

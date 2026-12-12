@@ -194,3 +194,96 @@ func TestSharedMarketData(t *testing.T) {
 	}
 	t.Fatal("could not observe a single minute")
 }
+
+type cancelAfterHeaders struct {
+	http.RoundTripper
+	cancel context.CancelFunc
+}
+
+func (c cancelAfterHeaders) RoundTrip(req *http.Request) (*http.Response, error) {
+	res, err := c.RoundTripper.RoundTrip(req)
+	c.cancel()
+	return res, err
+}
+
+func TestFundamentalCache(t *testing.T) {
+	ctx, cancel := context.WithTimeout(WithLogger(t.Context(), slog.New(slog.DiscardHandler)), time.Minute)
+	defer cancel()
+	api, worker := dailyDatabase(t, ctx)
+	started, release := make(chan struct{}), make(chan struct{})
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/earnings" || r.URL.Query().Get("symbol") != "XYZ" || r.Header.Get("Authorization") != "apikey fixture" {
+			t.Error("wrong request")
+		}
+		switch calls.Add(1) {
+		case 1:
+			close(started)
+			select {
+			case <-release:
+			case <-r.Context().Done():
+				return
+			}
+		case 2:
+			w.WriteHeader(503)
+			return
+		case 4:
+			w.WriteHeader(429)
+			return
+		}
+		if _, err := fmt.Fprint(w, `{"status":"ok","earnings":[{"eps_actual":0.10000000000000001,"surprise_prc":"0"}]}`); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer server.Close()
+	source := market{server.Client(), server.URL, "fixture"}
+	load := func(db Database) error {
+		values, err := source.fields(ctx, db, "XYZ", []string{"earnings.earnings.0.eps_actual", "earnings.earnings.0.surprise_prc", "earnings.earnings.1.eps_actual"})
+		if err == nil && (len(values) != 2 || values["earnings.earnings.0.eps_actual"].String() != "0.10000000000000001" || !values["earnings.earnings.0.surprise_prc"].IsZero()) {
+			return errors.New("wrong field values")
+		}
+		return err
+	}
+	results := make(chan error, 2)
+	go func() { results <- load(api) }()
+	select {
+	case <-started:
+	case err := <-results:
+		t.Fatalf("snapshot fetch never started: %v", err)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	raw, token, claimErr := claimSnapshot(ctx, worker, "XYZ", "earnings")
+	go func() { results <- load(worker) }()
+	close(release)
+	first, second := <-results, <-results
+	if claimErr != nil || raw != nil || token != "" {
+		t.Fatalf("second client bypassed active lease: %v", claimErr)
+	}
+	if first != nil || second != nil || calls.Load() != 1 {
+		t.Fatalf("concurrent consumers: %v %v, %d calls", first, second, calls.Load())
+	}
+	expire := func() {
+		if _, err := api.Exec(ctx, `UPDATE alert_engine.t_fundamental SET fetched_dt=now()-interval '25 hours',lease_id=uuidv7(),lease_until_dt=now()-interval '1 minute'`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	expire()
+	if err := load(worker); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("stale fallback: %v", err)
+	}
+	if err := load(api); err != nil || calls.Load() != 3 {
+		t.Fatalf("retry failed: %v", err)
+	}
+	expire()
+	closing, stop := context.WithCancel(ctx)
+	defer stop()
+	source.client = &http.Client{Transport: cancelAfterHeaders{server.Client().Transport, stop}}
+	if _, err := source.snapshot(closing, worker, "XYZ", "earnings"); !errors.Is(err, ErrLimit) {
+		t.Fatalf("missing quota error: %v", err)
+	}
+	var used int
+	if err := api.QueryRow(ctx, "SELECT used FROM alert_engine.t_market_budget").Scan(&used); err != nil || used != 610 {
+		t.Fatalf("unshared limit: %d %v", used, err)
+	}
+}

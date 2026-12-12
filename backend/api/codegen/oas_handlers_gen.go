@@ -34,8 +34,10 @@ func recordError(string, error) {}
 // trading calendars. Align indicators by candle date, use the close for price and use earlier
 // observations for crossings. Only firings inside the window appear in the response.
 //
-// Use price in either mode and indicators with interval 1day. Intraday indicators, fields, news and
-// EVAL: symbols cannot be backtested. Backtests leave live rule state and alert history unchanged.
+// Use price, indicators with interval 1day and fundamental fields. Each field uses one current
+// snapshot (cached for up to 24 hours) throughout the window. Values include available fields by their
+// full path. Intraday indicators, news and EVAL: symbols cannot be backtested. Backtests leave live
+// rule state and alert history unchanged.
 //
 // The example shows the daily momentum rule over the 30 AAPL trading days ending on 2026-12-11.
 //
@@ -154,12 +156,12 @@ func (s *Server) handleBacktestRuleRequest(args [2]string, argsEscaped bool, w h
 // used without a catalog entry.
 //
 // Set mode to daily for closed candles or stream for realtime ticks. Omit mode to infer it from the
-// condition. Both modes accept prices and numbers. A 1day indicator selects daily. Price-only rules
-// default to stream. EVAL: symbols require stream.
+// condition. Both modes accept prices and numbers. A field or 1day indicator selects daily. Price-only
+// rules default to stream. EVAL: symbols require stream.
 //
 // Use `all` for AND, `any` for OR, or a comparison with a left and a right operand. Intraday
-// indicators, fields and news return HTTP 400 even in nested groups. The same checks apply with or
-// without mode.
+// indicators return HTTP 400. Fields require daily mode. Use {"news": {}} alone for news mode. Nested
+// news returns HTTP 400. The same checks apply with or without mode.
 //
 // POST /users/{user_id}/rules
 func (s *Server) handleCreateRuleRequest(args [1]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
@@ -389,8 +391,9 @@ func (s *Server) handleDeleteRuleRequest(args [2]string, argsEscaped bool, w htt
 // handleListAlertsRequest handles listAlerts operation.
 //
 // Return this user's saved firings with `detected_at >= since`, oldest detection first. An event may
-// have happened earlier than the filter time. Daily alerts include the close price and observed
-// indicators in values. The result includes committed evaluation ticks. A user with no matching alerts
+// have happened earlier than the filter time. News alerts include news_id, title and source in values.
+// The first matching symbol is shown. Daily alerts include the close price and observed indicators and
+// fields in values. The result includes committed evaluation ticks. A user with no matching alerts
 // receives an empty array.
 //
 // GET /users/{user_id}/alerts
@@ -428,7 +431,7 @@ func (s *Server) handleListAlertsRequest(args [1]string, argsEscaped bool, w htt
 		mreq := middleware.Request{
 			Context:          ctx,
 			OperationName:    ListAlertsOperation,
-			OperationSummary: "List stream and daily alerts",
+			OperationSummary: "List stream, daily and news alerts",
 			OperationID:      "listAlerts",
 			Body:             nil,
 			RawBody:          rawBody,
@@ -502,8 +505,8 @@ func (s *Server) handleListAlertsRequest(args [1]string, argsEscaped bool, w htt
 // Use the symbol as a value in the rule's symbols array. For the editor, use `?q=AA&limit=30` to
 // search active symbols and names. Exact symbol matches come first, followed by symbol prefixes and
 // other matches. Without parameters the response includes all active instruments. Market symbols can
-// be used in either mode. Daily excludes EVAL: symbols. Both modes exclude malformed market symbols
-// before ranking and limiting.
+// be used in any mode. Daily and news exclude EVAL: symbols. All modes exclude malformed market
+// symbols before ranking and limiting.
 //
 // GET /instruments
 func (s *Server) handleListInstrumentsRequest(args [0]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
@@ -619,7 +622,8 @@ func (s *Server) handleListInstrumentsRequest(args [0]string, argsEscaped bool, 
 // indicator, use its code as `indicator.name` and send the values selected by the user alongside it.
 // The same definition can be used with different lookback periods. With mode=stream, only price is
 // available for realtime evaluation. With mode=daily, indicators are limited to the 1day interval.
-// Omit mode to list the full catalog, including unsupported intervals.
+// With mode=news, the list is empty because a press release needs no metric. Omit mode to list the
+// full catalog, including unsupported intervals.
 //
 // GET /metrics
 func (s *Server) handleListMetricsRequest(args [0]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {

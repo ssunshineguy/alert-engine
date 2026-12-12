@@ -21,8 +21,8 @@ type Alert struct {
 	AlertID string `json:"alert_id"`
 	RuleID  RuleId `json:"rule_id"`
 	Symbol  Symbol `json:"symbol"`
-	// UTC time of WebSocket receipt, evaluation tick timestamp or daily candle close. The minute reported
-	// by the WebSocket provider identifies the candle.
+	// UTC time of WebSocket receipt, evaluation tick timestamp, daily candle close or press release
+	// publication. The minute reported by the WebSocket provider identifies the candle.
 	TriggeredAt time.Time `json:"triggered_at"`
 	// UTC time when the engine detected the firing. Used for filtering and ordering.
 	DetectedAt time.Time   `json:"detected_at"`
@@ -328,8 +328,8 @@ func (s *Comparison) SetRight(val Operand) {
 	s.Right = val
 }
 
-// Choose one shape. Nest `all` and `any` recursively to combine conditions. Use comparisons for new
-// rules. News conditions are unsupported.
+// Choose one shape. Nest `all` and `any` recursively to combine conditions. Use news only as a
+// standalone condition.
 // Ref: #/components/schemas/Condition
 type Condition struct {
 	OneOf ConditionSum
@@ -500,8 +500,10 @@ func (s *ErrorResponse) SetError(val string) {
 // Ref: #/components/schemas/FieldOperand
 type FieldOperand struct {
 	// Endpoint followed by a dotted JSON path. Numeric segments are zero-based array indices. Index 0
-	// selects the latest report. Creating rules with fields returns HTTP 400 until fundamental data is
-	// supported.
+	// selects the latest report. Daily rules use the current snapshot for every backtest day. Missing or
+	// nonnumeric fields make their comparison false. The endpoint must be a single public data resource,
+	// excluding api_usage. The whole path is limited to 1024 bytes. An outer key matching the endpoint can
+	// be omitted if the next key is absent at the root, as in statistics.valuations_metrics.trailing_pe.
 	Field string `json:"field"`
 }
 
@@ -1226,8 +1228,8 @@ func (s *MetricParameters) init() MetricParameters {
 	return m
 }
 
-// A fresh news item for the current symbol. Creating rules with news returns HTTP 400 until news
-// evaluation is supported.
+// One alert per rule and distinct press release published after creation, even when several selected
+// symbols match. Use only at the root.
 // Ref: #/components/schemas/NewsCondition
 type NewsCondition struct {
 	News NewsConditionNews `json:"news"`
@@ -2008,15 +2010,17 @@ func (s *RuleListHeaders) SetResponse(val RuleList) {
 
 func (*RuleListHeaders) listRulesRes() {}
 
-// Evaluate on each tick (stream) or on closed daily candles (daily). Both modes support prices and
-// constants. Only daily accepts 1day indicators. EVAL: symbols require stream. If omitted, mode
-// defaults to stream unless the condition uses a 1day indicator. Lists include the resolved mode.
+// Evaluate on each tick (stream) or on closed daily candles (daily). News mode checks press releases
+// every 10 minutes and is inferred from {news: {}}. Both price modes support prices and constants.
+// Only daily accepts 1day indicators and fundamental fields. EVAL: symbols require stream. Price-only
+// rules default to stream. Fields and 1day indicators imply daily. Lists include the resolved mode.
 // Ref: #/components/schemas/RuleMode
 type RuleMode string
 
 const (
 	RuleModeStream RuleMode = "stream"
 	RuleModeDaily  RuleMode = "daily"
+	RuleModeNews   RuleMode = "news"
 )
 
 // AllValues returns all RuleMode values.
@@ -2024,6 +2028,7 @@ func (RuleMode) AllValues() []RuleMode {
 	return []RuleMode{
 		RuleModeStream,
 		RuleModeDaily,
+		RuleModeNews,
 	}
 }
 
@@ -2033,6 +2038,8 @@ func (s RuleMode) MarshalText() ([]byte, error) {
 	case RuleModeStream:
 		return []byte(s), nil
 	case RuleModeDaily:
+		return []byte(s), nil
+	case RuleModeNews:
 		return []byte(s), nil
 	default:
 		return nil, errors.Errorf("invalid value: %q", s)
@@ -2047,6 +2054,9 @@ func (s *RuleMode) UnmarshalText(data []byte) error {
 		return nil
 	case RuleModeDaily:
 		*s = RuleModeDaily
+		return nil
+	case RuleModeNews:
+		*s = RuleModeNews
 		return nil
 	default:
 		return errors.Errorf("invalid value: %q", data)

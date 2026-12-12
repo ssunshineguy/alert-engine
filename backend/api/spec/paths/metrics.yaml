@@ -14,6 +14,7 @@ get:
     can be used with different lookback periods.
     With mode=stream, only price is available for realtime evaluation.
     With mode=daily, indicators are limited to the 1day interval.
+    With mode=news, the list is empty because a press release needs no metric.
     Omit mode to list the full catalog, including unsupported intervals.
   responses:
     '200':

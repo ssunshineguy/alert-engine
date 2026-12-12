@@ -215,6 +215,8 @@ func testDailyFiring(t *testing.T, ctx context.Context, conn *pgx.Conn, log *slo
  AND triggered_dt='2026-12-10 00:00Z') FROM alert_engine.t_alert`)
 	assert(`SELECT count(*)=1 AND bool_and(date='2026-12-11' AND matched) FROM alert_engine.t_daily_state`)
 	_, err := conn.Exec(ctx, `
+ INSERT INTO alert_engine.t_fundamental(symbol,endpoint,payload,fetched_dt)
+ VALUES('BTC/USD','earnings','{"earnings":[{"eps_actual":1.25}]}',now());
  UPDATE alert_engine.t_daily_candle SET
  close=CASE WHEN date IN ('2026-12-08','2026-12-10') THEN 0.1 ELSE close END,
  indicators=jsonb_build_object('rsi?time_period=14',CASE WHEN date='2026-12-10' THEN 55 ELSE 32 END);
@@ -238,9 +240,10 @@ func testDailyFiring(t *testing.T, ctx context.Context, conn *pgx.Conn, log *slo
 	}
 	cycle()
 	cycle()
-	assert(`SELECT count(*)=6 AND bool_and(s.date='2026-12-11' AND s.matched=(r.name<>'never'))
+	assert(`SELECT count(*)=7 AND bool_and(s.date='2026-12-11' AND s.matched=(r.name<>'never'))
  FROM alert_engine.t_daily_state s JOIN alert_engine.t_rule r ON r.id=s.rule_id`)
-	assert(`SELECT count(*)=7 AND count(*) FILTER(WHERE r.name='rsi' AND a.indicators='{"rsi":32}'::jsonb)=2
+	assert(`SELECT count(*)=8 AND count(*) FILTER(WHERE r.name='fundamental' AND a.indicators='{"earnings.earnings.0.eps_actual":1.25}'::jsonb)=1
+ AND count(*) FILTER(WHERE r.name='rsi' AND a.indicators='{"rsi":32}'::jsonb)=2
  AND count(*) FILTER(WHERE r.name='cross' AND a.price=0.10000000000000001 AND a.indicators='{}')=2
  AND count(*) FILTER(WHERE triggered_dt='2026-12-10 00:00Z')=2
  AND count(*) FILTER(WHERE r.name='resumed' AND triggered_dt='2026-12-12 00:00Z')=1
@@ -264,7 +267,7 @@ func testDailyFiring(t *testing.T, ctx context.Context, conn *pgx.Conn, log *slo
 		t.Fatal(err)
 	}
 	assert(`SELECT bool_and(date='2026-12-11') FROM alert_engine.t_daily_state`)
-	assert(`SELECT count(*)=7 FROM alert_engine.t_alert`)
+	assert(`SELECT count(*)=8 FROM alert_engine.t_alert`)
 }
 
 func testWake(t *testing.T, parent context.Context, job refresh, cfg *pgx.ConnConfig, conn *pgx.Conn) {

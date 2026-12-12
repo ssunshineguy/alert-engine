@@ -51,7 +51,7 @@ func classify(err error) (int, string) {
 	case errors.As(err, &param):
 		switch param.Name {
 		case "mode":
-			return 400, "mode must be stream or daily."
+			return 400, "mode must be stream, daily or news."
 		case "days":
 			return 400, "days must be an integer from 1 to 4999."
 		case "limit":
@@ -105,7 +105,7 @@ func ruleError(err error) string {
 		if strings.Contains(detail, "MaxDecodeExponent") {
 			return "The numeric exponent in condition is too large."
 		}
-		for _, key := range []string{"mode", "value", "output", "interval", "time_period", "name", "symbols", "op", "left", "right"} {
+		for _, key := range []string{"mode", "field", "value", "output", "interval", "time_period", "name", "symbols", "op", "left", "right"} {
 			if strings.Contains(detail, `field "`+key+`"`) {
 				field = key
 				break
@@ -114,7 +114,7 @@ func ruleError(err error) string {
 	}
 	switch field {
 	case "mode":
-		return "mode must be stream or daily. Omit mode for automatic selection."
+		return "mode must be stream, daily or news. Omit mode for automatic selection."
 	case "output":
 		return "indicator.output must be a nonempty string naming a line of the indicator."
 	case "interval":
@@ -132,7 +132,7 @@ func ruleError(err error) string {
 	case "field":
 		return "field must include an endpoint and a dotted path."
 	case "left", "right":
-		return field + " must contain exactly one operand: price, value or a 1day indicator."
+		return field + " must contain exactly one operand: price, value, field or a 1day indicator."
 	case "all", "any":
 		return field + " must be a non-empty array of conditions."
 	default:

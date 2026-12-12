@@ -14,12 +14,12 @@ post:
 
     Set mode to daily for closed candles or stream for realtime ticks.
     Omit mode to infer it from the condition. Both modes accept prices and
-    numbers. A 1day indicator selects daily. Price-only rules default to
+    numbers. A field or 1day indicator selects daily. Price-only rules default to
     stream. EVAL: symbols require stream.
 
     Use `all` for AND, `any` for OR, or a comparison with a left and a
-    right operand. Intraday indicators, fields and news return HTTP 400
-    even in nested groups. The same checks apply with or without mode.
+    right operand. Intraday indicators return HTTP 400. Fields require daily mode.
+    Use {"news": {}} alone for news mode. Nested news returns HTTP 400. The same checks apply with or without mode.
   requestBody:
     required: true
     content:
@@ -27,6 +27,27 @@ post:
         schema:
           $ref: ../components/schemas/rules/RuleCreate.yaml
         examples:
+          fundamentals:
+            summary: Latest positive earnings surprise with a low trailing P/E
+            value:
+              name: Earnings and valuation
+              mode: daily
+              symbols: [AAPL]
+              condition:
+                all:
+                  - left: {field: earnings.earnings.0.surprise_prc}
+                    op: gt
+                    right: {value: 0}
+                  - left: {field: statistics.valuations_metrics.trailing_pe}
+                    op: lt
+                    right: {value: 20}
+          news:
+            summary: One alert per new press release
+            value:
+              name: Company news
+              mode: news
+              symbols: [AAPL, MSFT]
+              condition: {news: {}}
           daily:
             summary: Daily momentum with nested AND and OR
             value:

@@ -26,7 +26,10 @@ func TestResolveMode(t *testing.T) {
 		{dailyRule, "", "daily", ""},
 		{dailyRule, "daily", "daily", ""},
 		{fieldRule, "", "daily", ""},
-		{newsRule, "", "daily", ""},
+		{newsRule, "", "news", ""},
+		{newsRule, "news", "news", ""},
+		{priceRule, "news", "", "news"},
+		{newsRule, "daily", "", "news"},
 		{`{"any":[` + newsRule + `,{"all":[` + priceRule + `,` + fieldRule + `,` + dailyRule + `]}]}`, "", "daily", ""},
 		{intradayRule, "", "stream", ""},
 		{strings.Replace(intradayRule, "5min", "1min", 1), "stream", "stream", ""},
@@ -50,7 +53,7 @@ func TestResolveMode(t *testing.T) {
 }
 
 func TestDailyExcludesUnsupportedData(t *testing.T) {
-	for _, raw := range []string{newsRule, fieldRule, intradayRule} {
+	for _, raw := range []string{newsRule, intradayRule} {
 		condition, err := CompileDaily([]byte(`{"any":[` + priceRule + `,` + raw + `]}`))
 		if condition != nil || !errors.Is(err, ErrUnsupported) {
 			t.Errorf("expected unsupported nested condition %s, got %v, %v", raw, condition, err)
@@ -189,5 +192,27 @@ func TestDailyObservation(t *testing.T) {
 	above.Price = decimal.NewFromInt(100)
 	if c.MatchDaily(above, nil) {
 		t.Fatal("false outer price comparison ignored")
+	}
+}
+
+func TestDailyFields(t *testing.T) {
+	const path = "earnings.earnings.0.surprise_prc"
+	const cross = `{"left":{"price":{}},"op":"crosses_above","right":{"field":"earnings.earnings.0.surprise_prc"}}`
+	rule, err := CompileDaily([]byte(`{"any":[` + fieldRule + `,` + cross + `]}`))
+	if err != nil || len(rule.Fields()) != 1 {
+		t.Fatal("expected one field", err)
+	}
+	now := Observation{Price: decimal.NewFromInt(1)}
+	if rule.MatchDaily(now, &Observation{}) {
+		t.Fatal("missing field matched")
+	}
+	now.Fields = map[string]decimal.Decimal{path: decimal.Zero}
+	if rule.MatchDaily(now, &Observation{}) || !rule.MatchDaily(now, &Observation{Fields: now.Fields}) {
+		t.Fatal("missing and zero must be distinct")
+	}
+	for _, bad := range []string{"api_usage.current_usage", "../statistics.x", "statistics?key=x.value", "earnings..eps", "earnings"} {
+		if _, err := CompileDaily([]byte(strings.Replace(fieldRule, path, bad, 1))); err == nil {
+			t.Errorf("accepted %s", bad)
+		}
 	}
 }
