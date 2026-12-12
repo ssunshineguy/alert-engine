@@ -28,6 +28,9 @@ BEGIN
             WHERE contype = 'p' AND pg_get_constraintdef(oid) = 'PRIMARY KEY (id)'
               AND conrelid IN ('alert_engine.t_user'::regclass, 'alert_engine.t_rule'::regclass,
                                'alert_engine.t_instrument'::regclass, 'alert_engine.t_metric'::regclass));
+    ASSERT EXISTS (SELECT FROM pg_constraint
+                   WHERE conrelid = 'alert_engine.t_daily_candle'::regclass AND contype = 'p'
+                     AND pg_get_constraintdef(oid) = 'PRIMARY KEY (symbol, date)');
     ASSERT EXISTS (SELECT FROM pg_index
                    WHERE indexrelid = 'alert_engine.ix_rule_user_id_create_dt_id'::regclass
                      AND indrelid = 'alert_engine.t_rule'::regclass AND indisvalid
@@ -73,6 +76,35 @@ BEGIN
     UPDATE alert_engine.t_rule SET deleted_dt = now() WHERE id = saved.id;
     ASSERT EXISTS (SELECT FROM alert_engine.t_rule WHERE id = saved.id AND deleted_dt IS NOT NULL);
     ASSERT NOT EXISTS (SELECT FROM alert_engine.t_rule WHERE user_id = owner_id AND deleted_dt IS NULL);
+END
+$$;
+
+DO $$
+DECLARE
+    candle alert_engine.t_daily_candle%ROWTYPE;
+BEGIN
+    INSERT INTO alert_engine.t_daily_candle (symbol, date, open, high, low, close)
+    VALUES ('EUR/USD', '2026-12-11', 0.1, 0.2, 0.09, 0.10000000000000001)
+    RETURNING * INTO STRICT candle;
+    ASSERT candle.volume IS NULL AND candle.indicators = '{}'::jsonb;
+    ASSERT candle.close > 0.1 AND candle.close = 0.10000000000000001;
+
+    INSERT INTO alert_engine.t_daily_candle (symbol, date, open, high, low, close, volume)
+    VALUES ('AAPL', '2026-12-11', 9, 10, 9, 10, 100),
+           ('AAPL', '2026-12-10', 9, 10, 9, 9, 200);
+    UPDATE alert_engine.t_daily_candle SET indicators = indicators || '{"sma:20":9.5}'
+    WHERE symbol = 'AAPL' AND date = '2026-12-11';
+    UPDATE alert_engine.t_daily_candle SET indicators = indicators || '{"rsi:14":42}'
+    WHERE symbol = 'AAPL' AND date = '2026-12-11' RETURNING * INTO STRICT candle;
+    ASSERT candle.close > candle.open AND candle.volume = 100;
+    ASSERT candle.indicators = '{"sma:20":9.5,"rsi:14":42}'::jsonb;
+
+    PERFORM pg_temp.expect_error($q$INSERT INTO alert_engine.t_daily_candle
+        SELECT * FROM alert_engine.t_daily_candle LIMIT 1$q$, '23505');
+    PERFORM pg_temp.expect_error($q$UPDATE alert_engine.t_daily_candle SET symbol = ' '$q$, '23514');
+    PERFORM pg_temp.expect_error($q$UPDATE alert_engine.t_daily_candle SET date = 'infinity'$q$, '23514');
+    PERFORM pg_temp.expect_error($q$UPDATE alert_engine.t_daily_candle SET indicators = '[]'$q$, '23514');
+    PERFORM pg_temp.expect_error($q$UPDATE alert_engine.t_daily_candle SET indicators = NULL$q$, '23502');
 END
 $$;
 
