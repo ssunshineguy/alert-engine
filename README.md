@@ -98,21 +98,12 @@ make down
 ├── compose.yaml                # Services, dependencies, ports and volumes
 ├── go.mod                      # Go module and dependencies
 ├── backend/
-│   ├── cmd/                    # Executable entry points
-│   │   ├── api/                # HTTP API server
-│   │   ├── rules-worker/       # Live quote processing
-│   │   ├── daily-cron/         # Daily refresh and rule evaluation
-│   │   └── migrate/            # Database migration runner
-│   ├── app/
-│   │   ├── webapi/             # Request handlers and database queries
-│   │   ├── stream/             # Quote feed, conditions and live rule state
-│   │   └── daily/              # Trading calendar, candles and backtests
-│   ├── api/
-│   │   ├── spec/               # OpenAPI source files
-│   │   ├── bundle/openapi.yaml # Combined API specification
-│   │   └── codegen/            # Generated Go bindings
-│   ├── build/                  # Dockerfiles and OpenAPI tooling config
-│   └── scripts/                # Local database setup and schema export
+│   ├── api/                    # HTTP server, OpenAPI spec, bundle and generated Go bindings
+│   ├── daily_worker/           # Daily refresh and rule evaluation
+│   ├── news_worker/            # Press release polling and alerts
+│   ├── stream_worker/          # Live quotes, evaluation ticks and stream rules
+│   └── library/                # Shared conditions, daily data and market data budget
+├── build/                      # Dockerfiles and OpenAPI tooling config
 ├── frontend/
 │   ├── server.mjs              # Static file server and request proxy
 │   └── public/
@@ -121,6 +112,7 @@ make down
 │       └── src/                # Rule editor, API client and alert history
 ├── db/
 │   ├── init/                   # PostgreSQL bootstrap and role grants
+│   ├── migrate/                # Database migration runner
 │   ├── migrations/             # Ordered SQL migrations
 │   ├── schema/                 # Schema snapshots
 │   └── tests/                  # Schema and access checks
