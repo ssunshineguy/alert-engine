@@ -126,7 +126,14 @@ func TestSharedMarketData(t *testing.T) {
 			t.Fatalf("inexact market data: %v", fired)
 		}
 	}
+	// Before the worker has stored candles the backtest uses provider data only.
 	check(api, "fixture", 2)
+	if _, err := worker.Exec(ctx, `INSERT INTO alert_engine.t_daily_candle(symbol,date,open,high,low,close,indicators)
+ VALUES ('XYZ','2026-12-11',1,1,0,0.10000000000000001,'{"other":42}'),
+ ('XYZ','2026-12-10',1,1,0,0.1,'{}')`); err != nil {
+		t.Fatal(err)
+	}
+	check(api, "fixture", 3)
 	used := func() int {
 		t.Helper()
 		var n int
@@ -136,24 +143,24 @@ func TestSharedMarketData(t *testing.T) {
 		return n
 	}
 	before := used()
-	check(worker, "", 2)
+	check(worker, "", 3)
 	if before != used() {
-		t.Fatal("cache hit spent a market credit")
+		t.Fatal("stored indicator spent a market credit")
 	}
-	for _, q := range []string{
-		"UPDATE alert_engine.t_daily_series SET fetched_dt=clock_timestamp()-make_interval(mins=>16) WHERE series_key=':close'",
-		"UPDATE alert_engine.t_daily_series SET requested=1 WHERE series_key=':close'",
-		"UPDATE alert_engine.t_daily_series SET cutoff=cutoff-1 WHERE series_key=':close'",
-	} {
-		if _, err := api.Exec(ctx, q); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := Load(ctx, worker, "XYZ", cutoff, 2, rule, ""); !errors.Is(err, ErrUnavailable) {
-			t.Fatalf("used stale or incomplete data: %v", err)
-		}
-		check(api, "fixture", calls.Load()+1)
-		check(worker, "", calls.Load())
+	var ok bool
+	if err := api.QueryRow(ctx, `SELECT count(*)=2 AND bool_and(indicators->>'sma?time_period=2'='0.1')
+ AND bool_or(date='2026-12-11' AND indicators->>'other'='42')
+ FROM alert_engine.t_daily_candle WHERE symbol='XYZ'`).Scan(&ok); err != nil || !ok {
+		t.Fatalf("indicator merge failed: %v", err)
 	}
+	if _, err := worker.Exec(ctx, `UPDATE alert_engine.t_daily_candle SET indicators='{}' WHERE symbol='XYZ' AND date='2026-12-10'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(ctx, api, "XYZ", cutoff, 2, rule, ""); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("used incomplete data: %v", err)
+	}
+	check(worker, "fixture", 4)
+	check(api, "", 4)
 	// Retry the assertion only if the database clock actually rolled over during the race.
 	for range 2 {
 		var minute time.Time

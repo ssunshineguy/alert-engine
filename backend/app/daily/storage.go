@@ -127,28 +127,14 @@ func storedCandles(ctx context.Context, conn Database, symbol, cutoff string, si
 
 type observations map[string]decimal.Decimal
 
-func cached(ctx context.Context, conn Database, symbol, key, cutoff string, size int) (observations, error) {
-	var values observations
-	err := query(ctx, "get_daily_series", 4, func(ctx context.Context) (int64, error) {
-		err := conn.QueryRow(ctx, `SELECT observations FROM alert_engine.t_daily_series
- WHERE symbol=$1 AND series_key=$2 AND cutoff=$3::text::date AND requested >= $4
- AND fetched_dt >= clock_timestamp() - make_interval(mins => 15)`, symbol, key, cutoff, size).Scan(&values)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return 0, nil
-		}
-		return 1, err
-	})
-	return values, err
-}
-
-func cache(ctx context.Context, conn Database, symbol, key, cutoff string, size int, values observations) error {
-	return query(ctx, "save_daily_series", 5, func(ctx context.Context) (int64, error) {
-		tag, err := conn.Exec(ctx, `INSERT INTO alert_engine.t_daily_series AS s(symbol,series_key,cutoff,requested,observations)
- VALUES($1,$2,$3::text::date,$4,$5)
- ON CONFLICT(symbol,series_key) DO UPDATE SET cutoff=excluded.cutoff,requested=excluded.requested,
- observations=excluded.observations,fetched_dt=excluded.fetched_dt
- WHERE s.cutoff<excluded.cutoff OR (s.cutoff=excluded.cutoff AND
- (s.requested<=excluded.requested OR s.fetched_dt<clock_timestamp()-make_interval(mins => 15)))`, symbol, key, cutoff, size, values)
+// Keep only observations belonging to retained candles. Merge in SQL so
+// concurrent backtests cannot replace other indicator keys.
+func saveIndicator(ctx context.Context, conn Database, symbol, key string, values observations) error {
+	return query(ctx, "save_daily_indicator", 3, func(ctx context.Context) (int64, error) {
+		tag, err := conn.Exec(ctx, `UPDATE alert_engine.t_daily_candle AS c
+ SET indicators=c.indicators || jsonb_build_object($2::text, v.value)
+ FROM jsonb_each($3::jsonb) AS v
+ WHERE c.symbol=$1 AND c.date=v.key::date AND NOT (c.indicators ? $2::text)`, symbol, key, values)
 		return tag.RowsAffected(), err
 	})
 }

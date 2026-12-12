@@ -106,6 +106,10 @@ func (s store) save(ctx context.Context, symbol string, series []candle) error {
  SELECT * FROM jsonb_to_recordset($2::jsonb) AS b(datetime date,open numeric,high numeric,low numeric,close numeric,volume numeric)
  WHERE EXISTS (SELECT FROM alert_engine.t_rule WHERE deleted_dt IS NULL AND mode='daily' AND $1=ANY(symbols))
  AND NOT EXISTS (SELECT FROM alert_engine.t_instrument WHERE symbol=$1 AND NOT is_active)
+ ), corrected AS (
+ SELECT min(i.datetime) AS first_day FROM incoming i
+ JOIN alert_engine.t_daily_candle c ON c.symbol=$1 AND c.date=i.datetime
+ WHERE (c.open,c.high,c.low,c.close,c.volume) IS DISTINCT FROM (i.open,i.high,i.low,i.close,i.volume)
  ), keep AS (
  SELECT datetime AS date FROM incoming
  UNION SELECT date FROM alert_engine.t_daily_candle WHERE symbol=$1
@@ -116,9 +120,10 @@ func (s store) save(ctx context.Context, symbol string, series []candle) error {
  INSERT INTO alert_engine.t_daily_candle AS old (symbol,date,open,high,low,close,volume)
  SELECT $1,datetime,open,high,low,close,volume FROM incoming WHERE datetime IN (SELECT date FROM keep)
  ON CONFLICT(symbol,date) DO UPDATE SET open=excluded.open, high=excluded.high, low=excluded.low,
- close=excluded.close, volume=excluded.volume
+ close=excluded.close, volume=excluded.volume, indicators='{}'
  WHERE (old.open,old.high,old.low,old.close,old.volume) IS DISTINCT FROM
- (excluded.open,excluded.high,excluded.low,excluded.close,excluded.volume)`, symbol, data, candleWindow)
+ (excluded.open,excluded.high,excluded.low,excluded.close,excluded.volume)
+ OR (old.date >= (SELECT first_day FROM corrected) AND old.indicators <> '{}')`, symbol, data, candleWindow)
 		return tag.RowsAffected(), err
 	})
 }
