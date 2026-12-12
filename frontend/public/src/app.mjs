@@ -1,5 +1,4 @@
 import { ruleDetails } from './rule-details.mjs';
-import { calculations } from '/features.mjs';
 import { client, login } from './api.mjs';
 import { box, button, element, field, input, select, status, failure } from './dom.mjs';
 import { mountMarketAnimation } from './market.mjs';
@@ -16,9 +15,6 @@ const notice = byId('notice');
 let page;
 
 mountMarketAnimation(signin);
-if (!calculations) {
-    document.querySelector('.ae-lead').textContent = 'Create trading rules and review live price alerts.';
-}
 
 function busy(pending) {
     for (const id of ['rules', 'create', 'alerts', 'leave']) byId(id).disabled = pending;
@@ -36,7 +32,7 @@ function open(tab, message = '') {
     if (tab === 'create') {
         builder(view, api, () => open('rules', 'Rule saved.'), () => open('rules'), busy);
     } else if (tab === 'alerts') {
-        view.append(element('h1', '', 'Live alerts'), box('panel', history(api)));
+        view.append(element('h1', '', 'Alert history'), box('panel', history(api)));
     } else {
         showRules(view, api);
     }
@@ -51,7 +47,7 @@ function ruleCard(rule, api, view) {
             card.focus({ preventScroll: true });
             window.scrollTo(0, scroll);
         };
-        const detail = ruleDetails(rule, api, calculations, back, () => open('rules', 'Rule deleted.'), busy);
+        const detail = ruleDetails(rule, api, back, () => open('rules', 'Rule deleted.'), busy);
         notice.textContent = '';
         view.replaceChildren(detail);
         const title = detail.querySelector('h1');
@@ -63,6 +59,7 @@ function ruleCard(rule, api, view) {
     const heading = element('span', 'line spread');
     heading.append(element('strong', 'rule-title', rule.name), element('span', 'open-rule', 'View rule →'));
     const symbols = element('span', 'line');
+    symbols.append(element('strong', '', rule.mode === 'daily' ? 'Daily' : 'Stream'));
     for (const symbol of rule.symbols) symbols.append(element('code', 'chip', symbol));
     card.append(heading, symbols, element('span', 'summary', describe(rule.condition)));
     return card;
@@ -104,11 +101,11 @@ function ruleList(rules, api, view) {
 
 async function showRules(view, api) {
     const message = status('Loading rules…');
-    view.append(element('h1', '', calculations ? 'Active rules' : 'Saved rules'), message);
+    view.append(element('h1', '', 'Saved rules'), message);
     try {
         const { rules } = await api.rules();
         message.textContent = rules.length
-            ? (calculations ? 'A rule can fire again after its condition becomes false.' : 'Live alerts are available for price rules. Backtests are not available yet.')
+            ? 'Open a rule to inspect its conditions or run a daily backtest. A rule can fire again after its condition becomes false.'
             : 'No active rules. Choose New rule to set up your first alert.';
         if (rules.length) view.append(ruleList(rules, api, view));
     } catch (error) {

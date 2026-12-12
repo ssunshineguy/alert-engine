@@ -11,7 +11,7 @@ properties:
     type: string
     minLength: 1
     pattern: '\S'
-    description: Twelve Data indicator name. The stream supports sma, ema, rsi, macd, bbands and roc.
+    description: Twelve Data indicator name. Only 1day indicators can produce alerts or run backtests.
     example: rsi
   interval:
     type: string

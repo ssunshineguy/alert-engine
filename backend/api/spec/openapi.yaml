@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Alert Engine API
-  version: 0.1.0
+  version: 0.2.0
   description: |
     Define one market rule for one or more symbols. Run it against daily candles
     or read the alerts it produces on a live stream.
@@ -12,7 +12,7 @@ info:
     Each symbol has independent state, including across restarts.
 
     **Choose a clock.** A backtest uses closed trading days and returns dates.
-    A stream alert records both the event time and the time the engine detected it.
+    A saved alert records both the event time and the time the engine detected it.
     Use the latter for the inclusive `since` filter.
 
     **Access.** The web app calls `POST /login` to create or reuse a login.
@@ -35,7 +35,7 @@ tags:
   - name: Backtests
     description: Evaluate a saved rule against closed daily candles.
   - name: Alerts
-    description: Read live firings by detection time.
+    description: Read stream and daily firings by detection time.
   - name: Evaluation
     description: Submit ordered ticks to the same evaluation pipeline as the live feed.
   - name: Catalogs

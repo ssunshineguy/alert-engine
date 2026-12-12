@@ -94,7 +94,8 @@ func (s Store) Ready(ctx context.Context) error {
 func rules(ctx context.Context, q querier, symbols []string, add func(string, worker.Rule)) error {
 	return scan(ctx, q, "select_stream_rules", `
  SELECT id::text,symbols,condition FROM alert_engine.t_rule
- WHERE deleted_dt IS NULL AND ($1::text[] IS NULL OR symbols && $1)
+ WHERE deleted_dt IS NULL AND COALESCE(mode,'stream')='stream'
+ AND ($1::text[] IS NULL OR symbols && $1)
  ORDER BY id`, []any{symbols}, func(rows pgx.Rows) error {
 		var id string
 		var names []string

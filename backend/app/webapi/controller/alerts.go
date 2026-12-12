@@ -40,10 +40,15 @@ func (h handler) alerts(w http.ResponseWriter, r *http.Request, login string) {
 	}
 	alerts := make([]alert, len(rows))
 	for i, row := range rows {
+		values := make(map[string]api.Decimal, len(row.Indicators)+1)
+		for name, value := range row.Indicators {
+			values[name] = api.Decimal(value)
+		}
+		values["price"] = api.Decimal(row.Price)
 		alerts[i] = alert{
 			ID: row.ID, RuleID: row.RuleID, Symbol: row.Symbol,
 			TriggeredAt: row.TriggeredAt.UTC(), DetectedAt: row.DetectedAt.UTC(),
-			Values: map[string]api.Decimal{"price": api.Decimal(row.Price)},
+			Values: values,
 		}
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")

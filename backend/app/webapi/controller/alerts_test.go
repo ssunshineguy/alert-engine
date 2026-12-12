@@ -36,6 +36,9 @@ func TestAlerts(t *testing.T) {
 		switch user {
 		case "new", "first/user":
 			return nil, nil
+		case "daily":
+			return []webapi.Alert{{ID: "d", RuleID: "r", Symbol: "AAPL", TriggeredAt: lower, DetectedAt: lower,
+				Price: decimal.NewFromInt(42), Indicators: map[string]decimal.Decimal{"sma": decimal.RequireFromString("41.10000000000000001")}}}, nil
 		case "trader":
 			return []webapi.Alert{{ID: "a", RuleID: "r", Symbol: "EVAL:A", TriggeredAt: lower.Add(-123 * time.Microsecond), DetectedAt: lower,
 				Price: decimal.RequireFromString("0.10000000000000001")}}, nil
@@ -68,6 +71,9 @@ func TestAlerts(t *testing.T) {
 	}
 	if got := get("/users/new/alerts?since="+since, 200); got != `{"alerts":[]}` || logs.Len() != 0 {
 		t.Fatal("wrong empty list or GET logged at INFO")
+	}
+	if got := get("/users/daily/alerts?since="+since, 200); !strings.Contains(got, `"values":{"price":42,"sma":41.10000000000000001}`) {
+		t.Fatalf("daily alert lost values: %s", got)
 	}
 	get("/users/first%2Fuser/alerts?since="+since, 200)
 	get("/users/new/alerts", 400)

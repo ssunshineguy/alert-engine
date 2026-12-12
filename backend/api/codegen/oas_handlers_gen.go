@@ -34,8 +34,8 @@ func recordError(string, error) {}
 // trading calendars. Align indicators by candle date, use the close for price and use earlier
 // observations for crossings. Only firings inside the window appear in the response.
 //
-// Each fundamental field uses one current snapshot throughout the window. A missing field makes its
-// comparison false. Backtests leave live rule state and alert history unchanged.
+// Use price in either mode and indicators with interval 1day. Intraday indicators, fields, news and
+// EVAL: symbols cannot be backtested. Backtests leave live rule state and alert history unchanged.
 //
 // The example shows the daily momentum rule over the 30 AAPL trading days ending on 2026-12-11.
 //
@@ -74,7 +74,7 @@ func (s *Server) handleBacktestRuleRequest(args [2]string, argsEscaped bool, w h
 		mreq := middleware.Request{
 			Context:          ctx,
 			OperationName:    BacktestRuleOperation,
-			OperationSummary: "Backtest a daily rule",
+			OperationSummary: "Backtest a rule on daily candles",
 			OperationID:      "backtestRule",
 			Body:             nil,
 			RawBody:          rawBody,
@@ -385,8 +385,9 @@ func (s *Server) handleDeleteRuleRequest(args [2]string, argsEscaped bool, w htt
 // handleListAlertsRequest handles listAlerts operation.
 //
 // Return this user's saved firings with `detected_at >= since`, oldest detection first. An event may
-// have happened earlier than the filter time. The result includes committed evaluation ticks. A user
-// with no matching alerts receives an empty array.
+// have happened earlier than the filter time. Daily alerts include the close price and observed
+// indicators in values. The result includes committed evaluation ticks. A user with no matching alerts
+// receives an empty array.
 //
 // GET /users/{user_id}/alerts
 func (s *Server) handleListAlertsRequest(args [1]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
@@ -423,7 +424,7 @@ func (s *Server) handleListAlertsRequest(args [1]string, argsEscaped bool, w htt
 		mreq := middleware.Request{
 			Context:          ctx,
 			OperationName:    ListAlertsOperation,
-			OperationSummary: "List live alerts",
+			OperationSummary: "List stream and daily alerts",
 			OperationID:      "listAlerts",
 			Body:             nil,
 			RawBody:          rawBody,

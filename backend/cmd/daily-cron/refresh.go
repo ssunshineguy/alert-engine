@@ -4,23 +4,21 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"strings"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"alert-engine/backend/app/daily"
 )
 
 type instrument struct {
-	symbol, kind, last string
-	count              int
+	symbol, kind string
+	dates        []string
 }
 
 func (i instrument) currency() bool {
-	switch strings.ToLower(i.kind) {
-	case "forex", "crypto", "physical currency", "digital currency", "cryptocurrency":
-		return true
-	}
-	return strings.Contains(i.symbol, "/")
+	return daily.IsCurrency(i.symbol, i.kind)
 }
 
 type retry struct {
@@ -39,6 +37,7 @@ type refresh struct {
 }
 
 func (j *refresh) cycle(ctx context.Context, cfg *pgx.ConnConfig, now time.Time) (result error) {
+	ctx = daily.WithLogger(ctx, j.log)
 	start, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	conn, err := pgx.ConnectConfig(start, cfg)
@@ -50,6 +49,8 @@ func (j *refresh) cycle(ctx context.Context, cfg *pgx.ConnConfig, now time.Time)
 		defer stop()
 		result = errors.Join(result, conn.Close(closeCtx))
 	}()
+	j.source.conn = conn
+	defer func() { j.source.conn = nil }()
 	db := store{conn, j.log}
 	locked, err := db.lock(start)
 	if err != nil || !locked {
@@ -59,6 +60,10 @@ func (j *refresh) cycle(ctx context.Context, cfg *pgx.ConnConfig, now time.Time)
 		return err
 	}
 	items, err := db.list(ctx)
+	if err != nil {
+		return err
+	}
+	rules, err := db.dailyRules(ctx)
 	if err != nil {
 		return err
 	}
@@ -88,44 +93,55 @@ func (j *refresh) cycle(ctx context.Context, cfg *pgx.ConnConfig, now time.Time)
 		if i.currency() {
 			date = currencyDate(now)
 		}
-		if i.last >= date && i.count == 30 {
-			continue
-		}
-		if r := j.pending[i.symbol]; r.date == date && now.Before(r.after) {
-			continue
-		}
-		candles, err := j.source.fetch(ctx, i.symbol, now, date)
-		if errors.Is(err, errLimit) {
-			return err
-		}
+		fresh, err := j.update(ctx, db, &i, now, date)
 		if err != nil {
-			if ctx.Err() != nil {
-				return ctx.Err()
+			if errors.Is(err, errLimit) || conn.IsClosed() || ctx.Err() != nil {
+				return err
 			}
 			j.log.Warn("series unavailable", "error_type", classify(err))
 			failed++
 			next[i.symbol] = retry{date, now.Add(5 * time.Minute)}
-			continue
-		}
-		if len(candles) > 0 {
-			if err := db.save(ctx, i.symbol, candles); err != nil {
-				if conn.IsClosed() || ctx.Err() != nil {
-					return err
-				}
-				failed++
-				next[i.symbol] = retry{date, now.Add(5 * time.Minute)}
-				continue
-			}
+		} else if fresh {
 			updated++
 		}
-		// Do not defer a missing close when the provider is still publishing it.
-		for _, c := range candles {
-			if c.Date == date {
-				next[i.symbol] = retry{date, now.Add(30 * time.Minute)}
-				break
+		for _, r := range rules[i.symbol] {
+			if err := j.evaluate(ctx, db, i, r, date); err != nil {
+				if errors.Is(err, errLimit) || conn.IsClosed() || ctx.Err() != nil {
+					return err
+				}
+				j.log.Warn("daily rule postponed", "error_type", classify(err))
+				failed++
 			}
 		}
 	}
 	j.log.Info("daily refresh complete", "symbols", len(items), "refreshed", updated, "failed", failed)
 	return nil
+}
+
+func (j *refresh) update(ctx context.Context, db store, i *instrument, now time.Time, date string) (bool, error) {
+	if len(i.dates) == 30 && i.dates[len(i.dates)-1] >= date {
+		return false, nil
+	}
+	if r := j.pending[i.symbol]; r.date == date && now.Before(r.after) {
+		return false, nil
+	}
+	candles, err := j.source.fetch(ctx, i.symbol, now, date)
+	if err != nil || len(candles) == 0 {
+		return false, err
+	}
+	if err := db.save(ctx, i.symbol, candles); err != nil {
+		return false, err
+	}
+	for _, c := range candles {
+		i.dates = append(i.dates, c.Date)
+		if c.Date == date {
+			j.pending[i.symbol] = retry{date, now.Add(30 * time.Minute)}
+		}
+	}
+	slices.Sort(i.dates)
+	i.dates = slices.Compact(i.dates)
+	if len(i.dates) > 30 {
+		i.dates = i.dates[len(i.dates)-30:]
+	}
+	return true, nil
 }

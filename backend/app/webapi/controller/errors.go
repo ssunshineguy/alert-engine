@@ -53,6 +53,8 @@ func classify(err error) (int, string) {
 		return 400, "Check the length, characters and numeric range of the supplied values."
 	case errors.As(err, &param):
 		switch param.Name {
+		case "days":
+			return 400, "days must be an integer from 1 to 4999."
 		case "limit":
 			return 400, "limit must be an integer from 1 to 100."
 		case "q":
@@ -104,7 +106,7 @@ func ruleError(err error) string {
 		if strings.Contains(detail, "MaxDecodeExponent") {
 			return "The numeric exponent in condition is too large."
 		}
-		for _, key := range []string{"value", "interval", "time_period", "name", "symbols", "op", "left", "right"} {
+		for _, key := range []string{"mode", "value", "interval", "time_period", "name", "symbols", "op", "left", "right"} {
 			if strings.Contains(detail, `field "`+key+`"`) {
 				field = key
 				break
@@ -112,6 +114,8 @@ func ruleError(err error) string {
 		}
 	}
 	switch field {
+	case "mode":
+		return "mode must be stream or daily. Omit mode for automatic selection."
 	case "interval":
 		return "indicator.interval must be one of 1day, 1min, 5min or 1h."
 	case "time_period":

@@ -137,8 +137,10 @@ services:
     build:
       context: .
       dockerfile: backend/build/api.Dockerfile
+    user: "${API_UID:-65532}:65532"
     environment:
       API_ADDR: ":8080"
+      TWELVE_DATA_KEY_FILE: /run/secrets/api_market_key
       PGHOST: postgres
       PGPORT: "5432"
       PGDATABASE: alert_engine
@@ -148,6 +150,7 @@ services:
       LOG_LEVEL: ${LOG_LEVEL:-info}
     secrets:
       - api_password
+      - api_market_key
     depends_on:
       postgres:
         condition: service_healthy
@@ -167,6 +170,8 @@ services:
     stop_grace_period: 20s
 
 secrets:
+  api_market_key:
+    file: ${API_MARKET_KEY_FILE:-${TWELVE_DATA_KEY_FILE:-${HOME}/.tokens/twelwedata}}
   twelve_data_key:
     file: ${TWELVE_DATA_KEY_FILE:-${HOME}/.tokens/twelwedata}
   postgres_password:

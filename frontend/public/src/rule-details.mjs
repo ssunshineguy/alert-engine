@@ -1,5 +1,5 @@
 import { box, button, element, status, failure } from './dom.mjs';
-import { describeValue, operators } from './conditions.mjs';
+import { canBacktest, describeValue, operators } from './conditions.mjs';
 import { history } from './history.mjs';
 
 function operand(value) {
@@ -27,7 +27,7 @@ function conditionTree(node) {
     return box('clause', operand(node.left), element('strong', 'operator', operators[node.op]), operand(node.right));
 }
 
-export function ruleDetails(rule, api, calculations, onBack, onDeleted, busy) {
+export function ruleDetails(rule, api, onBack, onDeleted, busy) {
     const back = button('← Back to rules', '', onBack);
     const message = status();
     const remove = button('Delete rule', 'danger', async () => {
@@ -48,10 +48,16 @@ export function ruleDetails(rule, api, calculations, onBack, onDeleted, busy) {
     });
     const panel = element('article', 'panel stack rule-detail');
     panel.append(element('h1', '', rule.name), element('small', 'muted', 'Rule ID · ' + rule.rule_id),
+        element('strong', '', rule.mode === 'daily' ? 'Daily · On closed candles' : 'Stream · On each tick'),
         element('h2', '', 'Instruments'),
         box('line', ...rule.symbols.map(symbol => element('code', 'chip', symbol))),
         element('h2', '', 'Conditions'), conditionTree(rule.condition));
-    if (calculations) panel.append(element('h2', '', 'Backtest'), history(api, rule));
+    panel.append(element('h2', '', 'Daily backtest'));
+    if (canBacktest(rule)) {
+        panel.append(element('p', 'muted', 'Tests closed daily candles for each symbol without changing alert history.'), history(api, rule));
+    } else {
+        panel.append(element('p', 'muted', 'Backtests require market symbols and conditions using prices, numbers or 1day indicators.'));
+    }
     panel.append(box('line end', message, remove));
     return box('stack', box('line', back), panel);
 }

@@ -1,0 +1,9 @@
+title: RuleMode
+type: string
+enum: [stream, daily]
+description: |
+  Evaluate on each tick (stream) or on closed daily candles (daily).
+  Omit mode when creating a rule to infer it from the condition.
+  Price-only rules default to stream. A 1day indicator, field or news
+  requires daily. Intraday indicators require stream. Mixing both clocks
+  is invalid. Lists include the resolved mode.

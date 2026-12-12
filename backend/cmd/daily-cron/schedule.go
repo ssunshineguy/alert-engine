@@ -7,6 +7,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"alert-engine/backend/app/daily"
 )
 
 type marketDay struct {
@@ -18,35 +20,9 @@ type marketDay struct {
 
 func currencyDate(now time.Time) string { return now.UTC().AddDate(0, 0, -1).Format(time.DateOnly) }
 
-// NYSE equity calendar: https://www.nyse.com/markets/hours-calendars
-// A zero close means no regular session.
-func localClose(day time.Time) time.Time {
-	if day.Weekday() == time.Saturday || day.Weekday() == time.Sunday {
-		return time.Time{}
-	}
-	hour := 16
-	switch day.Format(time.DateOnly) {
-	case "2026-01-01", "2026-01-19", "2026-02-16", "2026-04-03", "2026-05-25", "2026-06-19", "2026-07-03", "2026-09-07", "2026-11-26", "2026-12-25",
-		"2027-01-01", "2027-01-18", "2027-02-15", "2027-03-26", "2027-05-31", "2027-06-18", "2027-07-05", "2027-09-06", "2027-11-25", "2027-12-24",
-		"2028-01-17", "2028-02-21", "2028-04-14", "2028-05-29", "2028-06-19", "2028-07-04", "2028-09-04", "2028-11-23", "2028-12-25":
-		return time.Time{}
-	case "2026-11-27", "2026-12-24", "2027-11-26", "2028-07-03", "2028-11-24":
-		hour = 13
-	}
-	return time.Date(day.Year(), day.Month(), day.Day(), hour, 0, 0, 0, day.Location())
-}
+func localClose(day time.Time) time.Time { return daily.LocalClose(day) }
 
-func closedDate(now, close time.Time) string {
-	if close.IsZero() || now.Before(close) {
-		for {
-			now = now.AddDate(0, 0, -1)
-			if !localClose(now).IsZero() {
-				break
-			}
-		}
-	}
-	return now.Format(time.DateOnly)
-}
+func closedDate(now, close time.Time) string { return daily.ClosedDate(now, close) }
 
 func (j *refresh) equityDate(ctx context.Context, now time.Time) (string, error) {
 	day := now.Format(time.DateOnly)
@@ -105,7 +81,7 @@ func (p *provider) usClose(ctx context.Context, day time.Time) (time.Time, error
 		return time.Time{}, errPayload
 	}
 	if response.Code == 429 {
-		return time.Time{}, errLimit
+		return time.Time{}, p.block(ctx)
 	}
 	if response.Code == 403 {
 		return time.Time{}, errForbidden

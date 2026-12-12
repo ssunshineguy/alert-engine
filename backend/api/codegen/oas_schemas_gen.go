@@ -524,8 +524,8 @@ func (s *EvalBearer) SetRoles(val []string) {
 // Ref: #/components/schemas/FieldOperand
 type FieldOperand struct {
 	// Endpoint followed by a dotted JSON path. Numeric segments are zero-based array indices. Index 0
-	// selects the latest report. All dates in a backtest use the same current snapshot. A missing path
-	// makes the comparison false.
+	// selects the latest report. Rules with fields can be saved in daily mode but cannot produce alerts or
+	// run backtests yet.
 	Field string `json:"field"`
 }
 
@@ -544,7 +544,7 @@ func (s *FieldOperand) SetField(val string) {
 // reason.
 // Ref: #/components/schemas/Indicator
 type Indicator struct {
-	// Twelve Data indicator name. The stream supports sma, ema, rsi, macd, bbands and roc.
+	// Twelve Data indicator name. Only 1day indicators can produce alerts or run backtests.
 	Name string `json:"name"`
 	// Use 1day for daily rules or 1min, 5min and 1h for the stream.
 	Interval IndicatorInterval `json:"interval"`
@@ -1234,8 +1234,8 @@ func (s *MetricParameters) init() MetricParameters {
 	return m
 }
 
-// Watch for fresh news. Each new item is a separate event for this rule and symbol. Seeing the same
-// item again does not produce a second alert.
+// A fresh news item for the current symbol. Rules with news can be saved in daily mode but cannot
+// produce alerts or run backtests yet.
 // Ref: #/components/schemas/NewsCondition
 type NewsCondition struct {
 	News NewsConditionNews `json:"news"`
@@ -1678,6 +1678,52 @@ func (o OptRequestId) Or(d RequestId) RequestId {
 	return d
 }
 
+// NewOptRuleMode returns new OptRuleMode with value set to v.
+func NewOptRuleMode(v RuleMode) OptRuleMode {
+	return OptRuleMode{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptRuleMode is optional RuleMode.
+type OptRuleMode struct {
+	Value RuleMode
+	Set   bool
+}
+
+// IsSet returns true if OptRuleMode was set.
+func (o OptRuleMode) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptRuleMode) Reset() {
+	var v RuleMode
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptRuleMode) SetTo(v RuleMode) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptRuleMode) Get() (v RuleMode, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptRuleMode) Or(d RuleMode) RuleMode {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
 // NewOptString returns new OptString with value set to v.
 func NewOptString(v string) OptString {
 	return OptString{
@@ -1777,10 +1823,11 @@ type RequestId string
 
 // Ref: #/components/schemas/Rule
 type Rule struct {
-	RuleID    RuleId    `json:"rule_id"`
-	Name      RuleName  `json:"name"`
-	Symbols   Symbols   `json:"symbols"`
-	Condition Condition `json:"condition"`
+	RuleID    RuleId      `json:"rule_id"`
+	Name      RuleName    `json:"name"`
+	Symbols   Symbols     `json:"symbols"`
+	Mode      OptRuleMode `json:"mode"`
+	Condition Condition   `json:"condition"`
 }
 
 // GetRuleID returns the value of RuleID.
@@ -1796,6 +1843,11 @@ func (s *Rule) GetName() RuleName {
 // GetSymbols returns the value of Symbols.
 func (s *Rule) GetSymbols() Symbols {
 	return s.Symbols
+}
+
+// GetMode returns the value of Mode.
+func (s *Rule) GetMode() OptRuleMode {
+	return s.Mode
 }
 
 // GetCondition returns the value of Condition.
@@ -1818,6 +1870,11 @@ func (s *Rule) SetSymbols(val Symbols) {
 	s.Symbols = val
 }
 
+// SetMode sets the value of Mode.
+func (s *Rule) SetMode(val OptRuleMode) {
+	s.Mode = val
+}
+
 // SetCondition sets the value of Condition.
 func (s *Rule) SetCondition(val Condition) {
 	s.Condition = val
@@ -1825,9 +1882,10 @@ func (s *Rule) SetCondition(val Condition) {
 
 // Ref: #/components/schemas/RuleCreate
 type RuleCreate struct {
-	Name      RuleName  `json:"name"`
-	Symbols   Symbols   `json:"symbols"`
-	Condition Condition `json:"condition"`
+	Name      RuleName    `json:"name"`
+	Symbols   Symbols     `json:"symbols"`
+	Mode      OptRuleMode `json:"mode"`
+	Condition Condition   `json:"condition"`
 }
 
 // GetName returns the value of Name.
@@ -1838,6 +1896,11 @@ func (s *RuleCreate) GetName() RuleName {
 // GetSymbols returns the value of Symbols.
 func (s *RuleCreate) GetSymbols() Symbols {
 	return s.Symbols
+}
+
+// GetMode returns the value of Mode.
+func (s *RuleCreate) GetMode() OptRuleMode {
+	return s.Mode
 }
 
 // GetCondition returns the value of Condition.
@@ -1853,6 +1916,11 @@ func (s *RuleCreate) SetName(val RuleName) {
 // SetSymbols sets the value of Symbols.
 func (s *RuleCreate) SetSymbols(val Symbols) {
 	s.Symbols = val
+}
+
+// SetMode sets the value of Mode.
+func (s *RuleCreate) SetMode(val OptRuleMode) {
+	s.Mode = val
 }
 
 // SetCondition sets the value of Condition.
@@ -1947,6 +2015,52 @@ func (s *RuleListHeaders) SetResponse(val RuleList) {
 }
 
 func (*RuleListHeaders) listRulesRes() {}
+
+// Evaluate on each tick (stream) or on closed daily candles (daily). Omit mode when creating a rule to
+// infer it from the condition. Price-only rules default to stream. A 1day indicator, field or news
+// requires daily. Intraday indicators require stream. Mixing both clocks is invalid. Lists include the
+// resolved mode.
+// Ref: #/components/schemas/RuleMode
+type RuleMode string
+
+const (
+	RuleModeStream RuleMode = "stream"
+	RuleModeDaily  RuleMode = "daily"
+)
+
+// AllValues returns all RuleMode values.
+func (RuleMode) AllValues() []RuleMode {
+	return []RuleMode{
+		RuleModeStream,
+		RuleModeDaily,
+	}
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (s RuleMode) MarshalText() ([]byte, error) {
+	switch s {
+	case RuleModeStream:
+		return []byte(s), nil
+	case RuleModeDaily:
+		return []byte(s), nil
+	default:
+		return nil, errors.Errorf("invalid value: %q", s)
+	}
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (s *RuleMode) UnmarshalText(data []byte) error {
+	switch RuleMode(data) {
+	case RuleModeStream:
+		*s = RuleModeStream
+		return nil
+	case RuleModeDaily:
+		*s = RuleModeDaily
+		return nil
+	default:
+		return errors.Errorf("invalid value: %q", data)
+	}
+}
 
 type RuleName string
 

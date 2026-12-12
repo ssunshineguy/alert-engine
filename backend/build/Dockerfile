@@ -4,6 +4,8 @@ COPY go.mod go.sum ./
 RUN --mount=type=cache,target=/go/pkg/mod go mod download
 
 FROM base AS cron-build
+COPY backend/app/daily/ ./backend/app/daily/
+COPY backend/app/stream/condition/ ./backend/app/stream/condition/
 COPY backend/cmd/daily-cron/ ./backend/cmd/daily-cron/
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 go build -mod=readonly -trimpath -tags timetzdata -o /out/daily-cron ./backend/cmd/daily-cron

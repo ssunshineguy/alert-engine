@@ -13,14 +13,23 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"alert-engine/backend/app/daily"
 	"alert-engine/backend/app/webapi"
 )
 
 // Store reuses the bounded connection pool owned by the API command.
-type Store struct{ pool *pgxpool.Pool }
+type Store struct {
+	pool      *pgxpool.Pool
+	marketKey string
+}
 
 // New connects the repository to an existing application pool.
 func New(pool *pgxpool.Pool) *Store { return &Store{pool: pool} }
+
+// NewWithMarketKey allows backtests to fetch missing daily observations.
+func NewWithMarketKey(pool *pgxpool.Pool, key string) *Store {
+	return &Store{pool: pool, marketKey: key}
+}
 
 func (s *Store) run(ctx context.Context, name string, n int, execute func(context.Context) (int64, error)) error {
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
@@ -100,15 +109,15 @@ func (s *Store) CreateRule(ctx context.Context, login string, r webapi.Rule) (st
    ON CONFLICT (login) DO UPDATE SET login=EXCLUDED.login
    RETURNING id
  )
- INSERT INTO alert_engine.t_rule (user_id,name,symbols,condition)
- SELECT id,$2,$3,$4 FROM owner RETURNING id::text`, &id, login, r.Name, r.Symbols, r.Condition)
+ INSERT INTO alert_engine.t_rule (user_id,name,symbols,condition,mode)
+ SELECT id,$2,$3,$4,$5 FROM owner RETURNING id::text`, &id, login, r.Name, r.Symbols, r.Condition, r.Mode)
 	return id, err
 }
 
 // ListRules returns active rules for one login, newest first.
 func (s *Store) ListRules(ctx context.Context, login string) ([]webapi.Rule, error) {
 	return list[webapi.Rule](ctx, s, "list_rules", `
- SELECT r.id::text, r.name, r.symbols, r.condition
+ SELECT r.id::text, r.name, r.symbols, r.condition, COALESCE(r.mode, '')
  FROM alert_engine.t_rule r JOIN alert_engine.t_user u ON u.id=r.user_id
  WHERE u.login=$1 AND r.deleted_dt IS NULL
  ORDER BY r.create_dt DESC,r.id DESC`, login)
@@ -160,7 +169,7 @@ func (s *Store) ListAlerts(ctx context.Context, login string, since time.Time) (
 	var result []webapi.Alert
 	err := s.run(ctx, "list_alerts", 2, func(ctx context.Context) (int64, error) {
 		rows, err := s.pool.Query(ctx, `
- SELECT a.id::text, a.rule_id::text, a.symbol, a.triggered_dt, a.triggered_extra_ns, a.detected_dt, a.price::text
+ SELECT a.id::text, a.rule_id::text, a.symbol, a.triggered_dt, a.triggered_extra_ns, a.detected_dt, a.price::text, a.indicators
  FROM alert_engine.t_alert a JOIN alert_engine.t_rule r ON r.id=a.rule_id
  JOIN alert_engine.t_user u ON u.id=r.user_id
  WHERE u.login=$1 AND a.detected_dt >= $2 ORDER BY a.detected_dt,a.id`, login, since)
@@ -169,7 +178,7 @@ func (s *Store) ListAlerts(ctx context.Context, login string, since time.Time) (
 		}
 		var a webapi.Alert
 		var ns int
-		_, err = pgx.ForEachRow(rows, []any{&a.ID, &a.RuleID, &a.Symbol, &a.TriggeredAt, &ns, &a.DetectedAt, &a.Price}, func() error {
+		_, err = pgx.ForEachRow(rows, []any{&a.ID, &a.RuleID, &a.Symbol, &a.TriggeredAt, &ns, &a.DetectedAt, &a.Price, &a.Indicators}, func() error {
 			a.TriggeredAt = a.TriggeredAt.UTC().Add(time.Duration(ns))
 			a.DetectedAt = a.DetectedAt.UTC()
 			result = append(result, a)
@@ -178,4 +187,26 @@ func (s *Store) ListAlerts(ctx context.Context, login string, since time.Time) (
 		return int64(len(result)), err
 	})
 	return result, err
+}
+
+// Backtest reports no match for foreign or deleted rules before accessing market data.
+func (s *Store) Backtest(ctx context.Context, login, id string, days int) ([]daily.Result, bool, error) {
+	key, err := uuid.Parse(id)
+	if err != nil {
+		return nil, false, nil
+	}
+	type inputs struct {
+		Symbols   []string
+		Condition []byte
+	}
+	rules, err := list[inputs](ctx, s, "backtest_rule", `
+ SELECT r.symbols, r.condition
+ FROM alert_engine.t_rule r JOIN alert_engine.t_user u ON u.id=r.user_id
+ WHERE u.login=$1 AND r.id=$2 AND r.deleted_dt IS NULL`, login, key.String())
+	if err != nil || len(rules) == 0 {
+		return nil, false, err
+	}
+	rule := rules[0]
+	results, err := daily.Backtest(daily.WithLogger(ctx, webapi.Logger(ctx)), s.pool, rule.Symbols, rule.Condition, days, s.marketKey)
+	return results, true, err
 }

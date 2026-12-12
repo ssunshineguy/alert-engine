@@ -23,6 +23,7 @@ type Rule struct {
 	Name      string
 	Symbols   []string
 	Condition json.RawMessage
+	Mode      string
 }
 
 // Alert retains both the original event time and the detection cursor.
@@ -30,6 +31,7 @@ type Alert struct {
 	ID, RuleID, Symbol      string
 	TriggeredAt, DetectedAt time.Time
 	Price                   decimal.Decimal
+	Indicators              map[string]decimal.Decimal
 }
 
 // Instrument contains the values the rule editor needs to identify a symbol.

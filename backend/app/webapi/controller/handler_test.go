@@ -63,7 +63,13 @@ func TestRejectInvalidInput(t *testing.T) {
 		{"/instruments?q=" + strings.Repeat("a", 129), "", 400, "q"},
 		{"/instruments?limit=abc", "", 400, "limit"},
 		{"/health/ready", "", 404, "Route"},
-		{"/users/alice/rules/id/backtest?days=30", "", 501, "not implemented"},
+		{"/users/alice/rules/id/backtest", "", 400, "days"},
+		{"/users/alice/rules/id/backtest?days=0", "", 400, "days"},
+		{"/users/alice/rules/id/backtest?days=5000", "", 400, "days"},
+		{"/users/alice/rules/id/backtest?days=one", "", 400, "days"},
+		{rules, strings.Replace(valid, `"name":`, `"mode":"auto","name":`, 1), 400, "mode"},
+		{rules, strings.Replace(valid, `"name":`, `"mode":null,"name":`, 1), 400, "mode"},
+		{rules, `{"mode":"stream","name":"wrong","symbols":["AAPL"],"condition":{"left":{"indicator":{"name":"rsi","interval":"1day"}},"op":"gt","right":{"value":50}}}`, 400, "mode"},
 		{"/eval/ticks", `{"ticks":[]}`, 401, "bearer"},
 	}
 	for _, tc := range cases {
@@ -150,7 +156,7 @@ func TestCreateNestedRule(t *testing.T) {
 	called := false
 	h := newRouter(t, fakeStore{create: func(_ context.Context, login string, r webapi.Rule) (string, error) {
 		called = true
-		if login != "first/user" || len(r.Symbols) != 2 || r.Symbols[1] != "EUR/USD" || r.Name != "precision" ||
+		if login != "first/user" || r.Mode != "daily" || len(r.Symbols) != 2 || r.Symbols[1] != "EUR/USD" || r.Name != "precision" ||
 			!bytes.Contains(r.Condition, []byte(`"value":0.10000000000000001`)) || !bytes.Contains(r.Condition, []byte(`"series_type":"close"`)) {
 			t.Fatalf("rule mapping: %s", r.Condition)
 		}
@@ -162,5 +168,26 @@ func TestCreateNestedRule(t *testing.T) {
 	h.ServeHTTP(r, req)
 	if !called || r.Code != 201 || r.Body.String() != `{"rule_id":"created-id"}` {
 		t.Fatalf("create: %d %s", r.Code, r.Body.String())
+	}
+}
+
+func TestPriceRuleMode(t *testing.T) {
+	for _, tc := range []struct{ field, want string }{
+		{"", "stream"}, {`"mode":"stream",`, "stream"}, {`"mode":"daily",`, "daily"},
+	} {
+		h := newRouter(t, fakeStore{create: func(_ context.Context, _ string, r webapi.Rule) (string, error) {
+			if r.Mode != tc.want {
+				t.Fatalf("got %q, want %q", r.Mode, tc.want)
+			}
+			return "test", nil
+		}}, io.Discard)
+		raw := "{" + tc.field + `"name":"price","symbols":["AAPL"],"condition":{"left":{"price":{}},"op":"gt","right":{"value":100}}}`
+		req := httptest.NewRequest("POST", "/users/alice/rules", strings.NewReader(raw))
+		req.Header.Set("Content-Type", "application/json")
+		r := httptest.NewRecorder()
+		h.ServeHTTP(r, req)
+		if r.Code != 201 || r.Body.String() != `{"rule_id":"test"}` {
+			t.Fatalf("create: %d %s", r.Code, r.Body.String())
+		}
 	}
 }

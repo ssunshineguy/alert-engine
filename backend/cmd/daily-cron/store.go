@@ -76,7 +76,7 @@ func (s store) list(ctx context.Context) ([]instrument, error) {
  WITH wanted AS (
  SELECT DISTINCT unnest(symbols) AS symbol FROM alert_engine.t_rule WHERE deleted_dt IS NULL
  )
- SELECT w.symbol, coalesce(i.type,''), coalesce(to_char(max(c.date),'YYYY-MM-DD'),''), count(c.date)
+ SELECT w.symbol, coalesce(i.type,''), array_remove(array_agg(to_char(c.date,'YYYY-MM-DD') ORDER BY c.date),NULL)
  FROM wanted w LEFT JOIN alert_engine.t_instrument i USING(symbol)
  LEFT JOIN alert_engine.t_daily_candle c USING(symbol)
  WHERE w.symbol NOT LIKE 'EVAL:%' AND coalesce(i.is_active,true)
@@ -87,7 +87,7 @@ func (s store) list(ctx context.Context) ([]instrument, error) {
 		defer rows.Close()
 		for rows.Next() {
 			var i instrument
-			if err := rows.Scan(&i.symbol, &i.kind, &i.last, &i.count); err != nil {
+			if err := rows.Scan(&i.symbol, &i.kind, &i.dates); err != nil {
 				return 0, err
 			}
 			items = append(items, i)

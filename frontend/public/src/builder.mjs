@@ -123,7 +123,7 @@ function operand(metrics, side) {
         }
         if (code === ':field') {
             const path = input('earnings.earnings.0.surprise_prc');
-            params.append(field('Endpoint and path', path), element('small', 'muted', 'All dates use the current snapshot.'));
+            params.append(field('Endpoint and path', path), element('small', 'muted', 'Fields are saved in daily mode. Backtests and alerts for fields are unavailable.'));
             read = () => {
                 const value = path.value.trim();
                 if (!/^[^.\s]+(\.[^.\s]+)+$/.test(value)) throw new Error('Use a dotted field path, e.g. earnings.earnings.0.surprise_prc.');
@@ -219,6 +219,11 @@ export async function builder(view, api, saved, cancel, busy) {
     const form = element('form', 'panel stack');
     const fields = element('fieldset', 'stack');
     const name = input('e.g. Daily momentum');
+    const mode = select([
+        ['', 'Auto · From conditions'],
+        ['daily', 'Daily · Closed candles'],
+        ['stream', 'Stream · Every tick'],
+    ]);
     const preview = element('div', 'summary');
     const symbols = symbolPicker(api, update);
     const root = group(metrics, update);
@@ -235,7 +240,9 @@ export async function builder(view, api, saved, cancel, busy) {
     const submit = element('button', 'primary', 'Save rule');
     message.textContent = '';
     fields.append(element('h1', '', 'New rule'), field('Rule name', name),
-        element('h2', '', 'Conditions'), element('p', 'muted', 'Each symbol uses the same conditions independently. Choose 1day for daily indicators.'),
+        field('Evaluation mode', mode),
+        element('p', 'muted', 'Auto uses stream for price rules and daily for 1day indicators. Choose Daily to check prices at the close.'),
+        element('h2', '', 'Conditions'), element('p', 'muted', 'Each symbol is evaluated separately. Intraday indicators, fields and news can be saved but do not produce alerts yet.'),
         root.node, element('b', '', 'Preview'), preview,
         box('line end', button('Cancel', '', cancel), submit));
     form.append(fields, message);
@@ -246,6 +253,7 @@ export async function builder(view, api, saved, cancel, busy) {
             if (!name.value.trim()) throw new Error('Enter a rule name.');
             if (!symbols.chosen.size) throw new Error('Select at least one instrument.');
             const rule = { name: name.value.trim(), symbols: [...symbols.chosen], condition: root.read() };
+            if (mode.value) rule.mode = mode.value;
             fields.disabled = true;
             busy(true);
             message.className = 'muted';
