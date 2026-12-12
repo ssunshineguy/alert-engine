@@ -69,18 +69,16 @@ func (s store) lock(ctx context.Context) (bool, error) {
 	return ok, err
 }
 
-func (s store) list(ctx context.Context) ([]instrument, error) {
+func (s store) list(ctx context.Context, symbols []string) ([]instrument, error) {
 	var items []instrument
-	err := s.query(ctx, "list_daily_symbols", 0, func(ctx context.Context) (int64, error) {
+	err := s.query(ctx, "list_daily_symbols", 1, func(ctx context.Context) (int64, error) {
 		rows, err := s.conn.Query(ctx, `
- WITH wanted AS (
- SELECT DISTINCT unnest(symbols) AS symbol FROM alert_engine.t_rule WHERE deleted_dt IS NULL
- )
+ WITH wanted AS (SELECT unnest($1::text[]) AS symbol)
  SELECT w.symbol, coalesce(i.type,''), array_remove(array_agg(to_char(c.date,'YYYY-MM-DD') ORDER BY c.date),NULL)
  FROM wanted w LEFT JOIN alert_engine.t_instrument i USING(symbol)
  LEFT JOIN alert_engine.t_daily_candle c USING(symbol)
  WHERE w.symbol NOT LIKE 'EVAL:%' AND coalesce(i.is_active,true)
- GROUP BY w.symbol,i.type ORDER BY max(c.date) NULLS FIRST,w.symbol`)
+ GROUP BY w.symbol,i.type ORDER BY max(c.date) NULLS FIRST,w.symbol`, symbols)
 		if err != nil {
 			return 0, err
 		}
@@ -106,7 +104,7 @@ func (s store) save(ctx context.Context, symbol string, series []candle) error {
 		tag, err := s.conn.Exec(ctx, `
  WITH incoming AS (
  SELECT * FROM jsonb_to_recordset($2::jsonb) AS b(datetime date,open numeric,high numeric,low numeric,close numeric,volume numeric)
- WHERE EXISTS (SELECT FROM alert_engine.t_rule WHERE deleted_dt IS NULL AND $1=ANY(symbols))
+ WHERE EXISTS (SELECT FROM alert_engine.t_rule WHERE deleted_dt IS NULL AND (mode='daily' OR mode IS NULL) AND $1=ANY(symbols))
  AND NOT EXISTS (SELECT FROM alert_engine.t_instrument WHERE symbol=$1 AND NOT is_active)
  ), keep AS (
  SELECT datetime AS date FROM incoming

@@ -82,6 +82,9 @@ func TestDailyRefresh(t *testing.T) {
  CROSS JOIN (VALUES(ARRAY['BTC/USD','EVAL:A','OFF'],NULL::timestamptz),(ARRAY['BTC/USD'],NULL),(ARRAY['DEL'],now())) AS rules(symbols,deleted);
  UPDATE alert_engine.t_rule SET mode='daily',create_dt='2026-12-10 12:00Z',
  condition='{"left":{"price":{}},"op":"gt","right":{"value":0.1}}' WHERE cardinality(symbols)=3;
+ INSERT INTO alert_engine.t_rule(user_id,name,symbols,condition,mode)
+ SELECT id,'tick only',ARRAY[symbol],'{"left":{"price":{}},"op":"gt","right":{"value":1}}',mode
+ FROM alert_engine.t_user CROSS JOIN (VALUES ('STREAM/USD','stream'),('LEGACY/USD',NULL)) v(symbol,mode);
  INSERT INTO alert_engine.t_daily_candle(symbol,date,open,high,low,close,indicators)
  VALUES('BTC/USD','2026-09-01',1,1,1,1,'{}'),('BTC/USD','2026-12-10',1,1,1,1,'{"rsi:14":42}');`)
 	var calls atomic.Int32
