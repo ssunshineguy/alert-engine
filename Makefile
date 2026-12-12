@@ -40,3 +40,24 @@ daily-cron: db-migrate
 	PGSSLMODE=disable PGPASSWORD_FILE="$(DB_SECRET_DIR)/rules_worker" \
 	TWELVE_DATA_KEY_FILE="$${TWELVE_DATA_KEY_FILE:-$$HOME/.tokens/twelwedata}" \
 	go run -mod=readonly ./backend/cmd/daily-cron
+
+REDOCLY_VERSION := 2.78.0
+REDOCLY_CONFIG := backend/build/openapi/redocly.yaml
+OPENAPI_BUNDLE := backend/api/bundle/openapi.yaml
+export REDOCLY_TELEMETRY := off
+export REDOCLY_SUPPRESS_UPDATE_NOTICE := true
+
+.PHONY: api-bundle gen api-docs
+
+api-bundle:
+	@test "$$(redocly --version)" = "$(REDOCLY_VERSION)" || { echo "Install @redocly/cli@$(REDOCLY_VERSION)" >&2; exit 1; }
+	redocly lint --config $(REDOCLY_CONFIG) alert-engine
+	redocly bundle --config $(REDOCLY_CONFIG) alert-engine
+
+gen: api-bundle
+	go tool ogen --config backend/build/openapi/ogen.yaml --target backend/api/codegen --package codegen --clean $(OPENAPI_BUNDLE)
+
+api-docs: api-bundle
+	mkdir -p .local/api-docs
+	cp $(OPENAPI_BUNDLE) .local/api-docs/openapi.yaml
+	redocly build-docs --config $(REDOCLY_CONFIG) --inlineBundle --output .local/api-docs/index.html $(OPENAPI_BUNDLE)

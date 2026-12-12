@@ -1,0 +1,23 @@
+title: Alert
+type: object
+additionalProperties: false
+required: [alert_id, rule_id, symbol, triggered_at, detected_at, values]
+properties:
+  alert_id:
+    type: string
+    minLength: 1
+    description: Opaque identifier of this firing.
+  rule_id:
+    $ref: ../rules/RuleId.yaml
+  symbol:
+    $ref: ../common/Symbol.yaml
+  triggered_at:
+    type: string
+    format: date-time
+    description: UTC event time of the triggering tick or candle.
+  detected_at:
+    type: string
+    format: date-time
+    description: UTC time when the engine detected the firing. Used for filtering and ordering.
+  values:
+    $ref: ./AlertValues.yaml

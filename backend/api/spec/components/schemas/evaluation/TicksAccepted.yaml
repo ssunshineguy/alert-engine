@@ -1,0 +1,9 @@
+title: TicksAccepted
+type: object
+additionalProperties: false
+required: [accepted]
+properties:
+  accepted:
+    type: integer
+    minimum: 0
+    description: Number of ticks processed and committed. Equals the size of the submitted batch.

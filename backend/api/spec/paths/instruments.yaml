@@ -1,0 +1,38 @@
+x-ogen-operation-group: WebAPI
+parameters:
+  - $ref: ../components/parameters/RequestId.yaml
+
+get:
+  operationId: listInstruments
+  tags: [Catalogs]
+  summary: List available instruments
+  description: Return active catalog entries. Use the symbol as a value in the rule's symbols array.
+  responses:
+    '200':
+      description: Instruments available in the rule editor.
+      headers:
+        X-Request-Id:
+          $ref: ../components/headers/RequestId.yaml
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/catalog/InstrumentList.yaml
+          example:
+            instruments:
+              - symbol: AAPL
+                name: Apple Inc.
+                type: stock
+              - symbol: EUR/USD
+                name: Euro / US Dollar
+                type: forex
+              - symbol: BTC/USD
+                name: Bitcoin / US Dollar
+                type: crypto
+    '400':
+      $ref: ../components/responses/BadRequest.yaml
+    '429':
+      $ref: ../components/responses/TooManyRequests.yaml
+    '503':
+      $ref: ../components/responses/Unavailable.yaml
+    default:
+      $ref: ../components/responses/UnexpectedError.yaml

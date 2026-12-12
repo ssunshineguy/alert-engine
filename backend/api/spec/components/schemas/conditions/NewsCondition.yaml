@@ -1,0 +1,13 @@
+title: NewsCondition
+description: |
+  Watch for fresh news. Each new item is a separate event for this rule
+  and symbol. Seeing the same item again does not produce a second alert.
+type: object
+additionalProperties: false
+required: [news]
+properties:
+  news:
+    type: object
+    additionalProperties: false
+    maxProperties: 0
+    example: {}

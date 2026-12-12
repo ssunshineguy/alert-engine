@@ -1,0 +1,14 @@
+title: Tick
+type: object
+additionalProperties: false
+required: [symbol, price, timestamp]
+properties:
+  symbol:
+    $ref: ../common/Symbol.yaml
+  price:
+    $ref: ../common/Decimal.yaml
+  timestamp:
+    type: string
+    format: date-time
+    description: UTC event time. May equal the previous timestamp for this symbol.
+    example: '2026-12-12T15:00:00.480Z'

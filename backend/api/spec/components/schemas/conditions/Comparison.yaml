@@ -1,0 +1,11 @@
+title: Comparison
+type: object
+additionalProperties: false
+required: [left, op, right]
+properties:
+  left:
+    $ref: ./Operand.yaml
+  op:
+    $ref: ./Operator.yaml
+  right:
+    $ref: ./Operand.yaml

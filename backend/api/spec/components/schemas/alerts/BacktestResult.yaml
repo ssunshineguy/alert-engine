@@ -1,0 +1,9 @@
+title: BacktestResult
+type: object
+additionalProperties: false
+required: [alerts]
+properties:
+  alerts:
+    type: array
+    items:
+      $ref: ./BacktestAlert.yaml

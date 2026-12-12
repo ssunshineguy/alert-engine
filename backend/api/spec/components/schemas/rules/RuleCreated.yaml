@@ -1,0 +1,7 @@
+title: RuleCreated
+type: object
+additionalProperties: false
+required: [rule_id]
+properties:
+  rule_id:
+    $ref: ./RuleId.yaml

@@ -1,0 +1,6 @@
+title: Symbol
+description: Instrument symbol or a synthetic symbol prefixed with EVAL and a colon.
+type: string
+minLength: 1
+pattern: '\S'
+example: EUR/USD

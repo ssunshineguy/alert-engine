@@ -1,0 +1,25 @@
+title: Indicator
+description: |
+  Indicators use closed candles. Supply any indicator-specific Twelve Data
+  parameters alongside `name` and `interval`. Use `roc` for percentage change.
+  Unsupported intervals return HTTP 400 with a reason.
+type: object
+additionalProperties: true
+required: [name, interval]
+properties:
+  name:
+    type: string
+    minLength: 1
+    pattern: '\S'
+    description: Twelve Data indicator name. The stream supports sma, ema, rsi, macd, bbands and roc.
+    example: rsi
+  interval:
+    type: string
+    enum: [1day, 1min, 5min, 1h]
+    description: Use 1day for daily rules or 1min, 5min and 1h for the stream.
+    example: 1day
+  time_period:
+    type: integer
+    minimum: 1
+    description: Lookback in candles for indicators with a period parameter.
+    example: 14

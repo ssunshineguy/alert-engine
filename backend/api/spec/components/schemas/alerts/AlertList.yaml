@@ -1,0 +1,9 @@
+title: AlertList
+type: object
+additionalProperties: false
+required: [alerts]
+properties:
+  alerts:
+    type: array
+    items:
+      $ref: ./Alert.yaml

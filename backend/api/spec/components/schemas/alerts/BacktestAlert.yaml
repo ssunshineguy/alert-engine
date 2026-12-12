@@ -1,0 +1,14 @@
+title: BacktestAlert
+type: object
+additionalProperties: false
+required: [symbol, triggered_at, values]
+properties:
+  symbol:
+    $ref: ../common/Symbol.yaml
+  triggered_at:
+    type: string
+    format: date
+    description: Trading date of the closed daily candle in YYYY-MM-DD format.
+    example: '2026-11-11'
+  values:
+    $ref: ./AlertValues.yaml

@@ -1,0 +1,10 @@
+title: TickBatch
+type: object
+additionalProperties: false
+required: [ticks]
+properties:
+  ticks:
+    type: array
+    description: Each symbol must be in non-decreasing timestamp order across batches.
+    items:
+      $ref: ./Tick.yaml

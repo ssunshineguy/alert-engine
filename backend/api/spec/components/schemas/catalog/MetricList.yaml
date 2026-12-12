@@ -1,0 +1,9 @@
+title: MetricList
+type: object
+additionalProperties: false
+required: [metrics]
+properties:
+  metrics:
+    type: array
+    items:
+      $ref: ./Metric.yaml

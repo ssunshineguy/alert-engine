@@ -1,0 +1,10 @@
+description: The rule is unknown, deleted or belongs to another user.
+headers:
+  X-Request-Id:
+    $ref: ../headers/RequestId.yaml
+content:
+  application/json:
+    schema:
+      $ref: ../schemas/common/ErrorResponse.yaml
+    example:
+      error: "Rule not found."

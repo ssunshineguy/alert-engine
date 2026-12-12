@@ -1,0 +1,10 @@
+description: The processing deadline expired or a required service is unavailable.
+headers:
+  X-Request-Id:
+    $ref: ../headers/RequestId.yaml
+content:
+  application/json:
+    schema:
+      $ref: ../schemas/common/ErrorResponse.yaml
+    example:
+      error: "The service could not complete the request in time."

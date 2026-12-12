@@ -1,0 +1,8 @@
+name: days
+in: query
+required: true
+description: Number of closed daily candles to evaluate for each symbol.
+schema:
+  type: integer
+  minimum: 1
+example: 30

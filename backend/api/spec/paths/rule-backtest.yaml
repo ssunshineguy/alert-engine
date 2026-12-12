@@ -1,0 +1,51 @@
+x-ogen-operation-group: WebAPI
+parameters:
+  - $ref: ../components/parameters/UserId.yaml
+  - $ref: ../components/parameters/RuleId.yaml
+  - $ref: ../components/parameters/Days.yaml
+  - $ref: ../components/parameters/RequestId.yaml
+
+get:
+  operationId: backtestRule
+  tags: [Backtests]
+  summary: Backtest a daily rule
+  description: |
+    Use the last `days` closed daily candles available for each symbol.
+    Symbols can have different trading calendars. Align indicators by candle
+    date, use the close for price and use earlier observations for crossings.
+    Only firings inside the window appear in the response.
+
+    Each fundamental field uses one current snapshot throughout the window.
+    A missing field makes its comparison false. Backtests leave live rule
+    state and alert history unchanged.
+
+    The example shows the daily momentum rule over the 30 AAPL trading
+    days ending on 2026-12-11.
+  responses:
+    '200':
+      description: Historical firings, or an empty alerts array when nothing fired.
+      headers:
+        X-Request-Id:
+          $ref: ../components/headers/RequestId.yaml
+      content:
+        application/json:
+          schema:
+            $ref: ../components/schemas/alerts/BacktestResult.yaml
+          example:
+            alerts:
+              - symbol: AAPL
+                triggered_at: '2026-11-11'
+                values: {price: 355.63, rsi: 60.42115, sma: 344.866}
+              - symbol: AAPL
+                triggered_at: '2026-11-27'
+                values: {price: 358.54001, rsi: 60.20235, sma: 349.153}
+    '400':
+      $ref: ../components/responses/BadRequest.yaml
+    '404':
+      $ref: ../components/responses/RuleNotFound.yaml
+    '429':
+      $ref: ../components/responses/TooManyRequests.yaml
+    '503':
+      $ref: ../components/responses/Unavailable.yaml
+    default:
+      $ref: ../components/responses/UnexpectedError.yaml
