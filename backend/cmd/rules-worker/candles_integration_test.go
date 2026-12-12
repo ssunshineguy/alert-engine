@@ -9,6 +9,42 @@ import (
 	"time"
 )
 
+func testMirroredCrossings(t *testing.T, api workerAPI, send func(int, ...testTick)) {
+	t.Helper()
+	const sma = `{"indicator":{"name":"sma","interval":"1min","time_period":2}}`
+	const price = `{"price":{}}`
+	start := time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)
+	tick := func(second int, value json.Number) testTick {
+		return testTick{"EVAL:MIRROR", value, start.Add(time.Duration(second) * time.Second)}
+	}
+	fall, rise := tick(121, "99"), tick(123, "101")
+	cases := []struct {
+		user, left, op, right string
+		want                  testTick
+	}{
+		{"sma-up", sma, "crosses_above", price, fall},
+		{"price-down", price, "crosses_below", sma, fall},
+		{"sma-down", sma, "crosses_below", price, rise},
+		{"price-up", price, "crosses_above", sma, rise},
+	}
+	for _, tc := range cases {
+		body := `{"name":"mirror","symbols":["EVAL:MIRROR"],"condition":{"left":` + tc.left + `,"op":"` + tc.op + `","right":` + tc.right + `}}`
+		var created struct {
+			ID string `json:"rule_id"`
+		}
+		if err := api.request(http.MethodPost, api.webURL+"/users/"+tc.user+"/rules", []byte(body), http.StatusCreated, &created); err != nil {
+			t.Fatal(err)
+		}
+	}
+	send(200, tick(0, "100"), tick(60, "100"), tick(120, "101"), fall, tick(122, "99"), rise, tick(124, "101"))
+	for _, tc := range cases {
+		got := api.checkAlerts(t, tc.user, time.Unix(0, 0), tc.want)
+		if string(got[0].Values.SMA) != "100" {
+			t.Fatalf("%s: expected closed SMA 100, got %s", tc.user, got[0].Values.SMA)
+		}
+	}
+}
+
 func prepareStreamCandles(t *testing.T, api workerAPI, send func(int, ...testTick), sql func(string)) func() {
 	t.Helper()
 	const rule = `{"name":"minute crossing","symbols":["EVAL:BAR","EVAL:OTHER"],"condition":{"all":[

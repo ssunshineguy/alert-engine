@@ -68,11 +68,10 @@ func TestStreamCrossingClock(t *testing.T) {
 	previous := Observation{Price: decimal.NewFromInt(10), Indicators: map[string]decimal.Decimal{key: decimal.NewFromInt(10)}}
 	now := Observation{Price: decimal.NewFromInt(9), Indicators: previous.Indicators}
 	closed := func(interval string) bool { return interval == "5min" }
-	if left.MatchStream(now, &previous, nil) || left.MatchStream(now, &previous, func(s string) bool { return s == "1min" }) || !right.MatchStream(now, &previous, nil) {
-		t.Fatal("only price-led crossings can fire inside the interval")
-	}
-	if !left.MatchStream(now, &previous, closed) || left.MatchStream(now, &now, closed) {
-		t.Fatal("expected one crossing from equality at the five-minute boundary")
+	for _, rule := range []*Condition{left, right} {
+		if !rule.MatchStream(now, &previous, nil) || !rule.MatchStream(now, &previous, closed) || rule.MatchStream(now, &now, closed) {
+			t.Fatal("a price move from equality must cross once in either operand order")
+		}
 	}
 	raised := Observation{Price: previous.Price, Indicators: map[string]decimal.Decimal{key: decimal.NewFromInt(11)}}
 	if !left.MatchStream(raised, &previous, closed) || !right.MatchStream(raised, &previous, closed) {
@@ -81,6 +80,29 @@ func TestStreamCrossingClock(t *testing.T) {
 	for _, rule := range []*Condition{left, right} {
 		if rule.MatchStream(now, nil, closed) || rule.MatchStream(now, &Observation{Price: previous.Price}, closed) || rule.MatchStream(Observation{Price: now.Price}, &previous, closed) {
 			t.Fatal("crossing without two complete observations")
+		}
+	}
+}
+
+func TestCrossingOnEitherIndicatorClose(t *testing.T) {
+	const slow = `{"indicator":{"name":"sma","interval":"5min","time_period":2}}`
+	const fast = `{"indicator":{"name":"sma","interval":"1min","time_period":2}}`
+	above := mustCompile(t, `{"left":`+slow+`,"op":"crosses_above","right":`+fast+`}`)
+	below := mustCompile(t, `{"left":`+fast+`,"op":"crosses_below","right":`+slow+`}`)
+	keys := above.Indicators()
+	observation := func(a, b int64) Observation {
+		return Observation{Indicators: map[string]decimal.Decimal{
+			keys[0].Key(): decimal.NewFromInt(a),
+			keys[1].Key(): decimal.NewFromInt(b),
+		}}
+	}
+	before := observation(10, 10)
+	for _, rule := range []*Condition{above, below} {
+		if !rule.MatchStream(observation(10, 9), &before, func(s string) bool { return s == "1min" }) {
+			t.Fatal("the faster series crossed the unchanged slower series")
+		}
+		if rule.MatchStream(observation(10, 9), &before, nil) {
+			t.Fatal("an indicator-only crossing needs a closed candle")
 		}
 	}
 }
