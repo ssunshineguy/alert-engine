@@ -80,8 +80,14 @@ func TestWarmFailureKeepsPriceAlertsAndRetriesNextMinute(t *testing.T) {
 	if err := w.Live(t.Context(), []stream.Tick{first, recoveryQuote(at.Add(10*time.Second), 103)}); err != nil {
 		t.Fatal(err)
 	}
-	if err := w.Process(t.Context(), []stream.Tick{{Symbol: first.Symbol, Timestamp: at.Add(20 * time.Second), Price: decimal.NewFromInt(103)}}); err != nil {
+	if err := w.Process(t.Context(), []stream.Tick{{Symbol: "EVAL:OTHER", Timestamp: at, Price: first.Price}, {Symbol: first.Symbol, Timestamp: at.Add(20 * time.Second), Price: decimal.NewFromInt(103)}}); !errors.Is(err, errHistory) {
+		t.Fatalf("cannot acknowledge a partially evaluated HTTP batch: %v", err)
+	}
+	if err := w.flush(t.Context(), nil); err != nil {
 		t.Fatal(err)
+	}
+	if _, ok := s.state["EVAL:OTHER"]; ok || len(s.state[first.Symbol].Pending.Ticks) != 2 {
+		t.Fatal("failed batch changed state")
 	}
 	if h.calls != 1 || len(s.alerts) != 1 || s.alerts[0].RuleID != "price" || s.alerts[0].TriggeredAt != first.Timestamp {
 		t.Fatalf("expected one warm-up attempt and the first price alert, got %d attempts and %+v", h.calls, s.alerts)

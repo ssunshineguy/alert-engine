@@ -6,6 +6,7 @@ import (
 	"maps"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"alert-engine/backend/library/condition"
@@ -30,7 +31,7 @@ type Worker struct {
 }
 
 type route struct {
-	plan     *ruleset
+	plan     atomic.Pointer[ruleset]
 	inbox    chan job
 	draining chan struct{}
 	done     chan struct{}
@@ -108,7 +109,7 @@ func (w *Worker) Reload(ids []string, active []Rule) {
 	edit := func(symbol string) map[string]*condition.Condition {
 		if edits[symbol] == nil {
 			if r := w.routes[symbol]; r != nil {
-				edits[symbol] = maps.Clone(r.plan.rules)
+				edits[symbol] = maps.Clone(r.plan.Load().rules)
 			} else {
 				edits[symbol] = make(map[string]*condition.Condition)
 			}
@@ -147,13 +148,16 @@ func (w *Worker) Reload(ids []string, active []Rule) {
 			}
 			continue
 		}
+		plan := compile(rules)
 		if r == nil {
 			r = &route{inbox: make(chan job, 64), draining: make(chan struct{}), done: make(chan struct{})}
 			w.routes[symbol] = r
-			go w.run(r)
+			r.plan.Store(plan)
+			go w.run(r, symbol)
 			changed = true
+		} else {
+			r.plan.Store(plan)
 		}
-		r.plan = compile(rules)
 	}
 	// Restore must see the final live update even if a rule is recreated immediately.
 	if removed {
@@ -170,10 +174,43 @@ func (w *Worker) Reload(ids []string, active []Rule) {
 	}
 }
 
-func (w *Worker) run(r *route) {
+func (w *Worker) run(r *route, symbol string) {
 	defer close(r.done)
 	var state instrument
-	for j := range r.inbox {
+	var wake <-chan time.Time
+	// An idle symbol may still owe alerts from before the restart.
+	initial := r.plan.Load()
+	if w.history != nil && len(initial.indicators) > 0 && !strings.HasPrefix(symbol, "EVAL:") {
+		if saved, err := w.store.Restore(w.ctx, symbol); err == nil {
+			state.State = saved
+			if saved.Pending != nil {
+				state.usePlan(initial)
+				w.retryHistory(&state, symbol)
+			}
+		} else {
+			stream.Logger(w.ctx).Warn("Will restore stream state on the first quote")
+		}
+	}
+	for {
+		if state.Pending == nil {
+			wake = nil
+		} else if wake == nil {
+			now := time.Now()
+			wake = time.After(nextMinute(now).Sub(now))
+		}
+		var j job
+		select {
+		case <-wake:
+			wake = nil
+			state.usePlan(r.plan.Load())
+			w.retryHistory(&state, symbol)
+			continue
+		case incoming, ok := <-r.inbox:
+			if !ok {
+				return
+			}
+			j = incoming
+		}
 		if w.ctx.Err() != nil {
 			return
 		}
@@ -205,6 +242,20 @@ func (w *Worker) run(r *route) {
 			state = next
 		case <-w.ctx.Done():
 		}
+	}
+}
+
+func (w *Worker) retryHistory(state *instrument, symbol string) {
+	next := *state
+	u := Update{Symbol: symbol}
+	if err := w.resume(w.ctx, &next, &u); err != nil || next.Pending != nil {
+		return
+	}
+	u.State = next.State
+	select {
+	case w.writes <- write{updates: []Update{u}}:
+		*state = next
+	case <-w.ctx.Done():
 	}
 }
 
@@ -240,7 +291,7 @@ func (w *Worker) correct(s *instrument, plan *ruleset, t tick) error {
 		return err
 	}
 	state := s.State
-	if s.plan == nil {
+	if s.plan == nil && s.Timestamp.IsZero() {
 		var err error
 		state, err = w.store.Restore(w.ctx, t.Symbol)
 		if err != nil {
@@ -250,14 +301,14 @@ func (w *Worker) correct(s *instrument, plan *ruleset, t tick) error {
 	if state.Timestamp.IsZero() || t.Timestamp.Before(Cutoff(state.Timestamp)) {
 		return nil
 	}
-	history, err := w.store.Candles(w.ctx, t.Symbol)
+	history, err := w.store.Candles(w.ctx, t.Symbol, time.Time{})
 	if err != nil {
 		return err
 	}
 	state.Book = state.Book.Snapshot()
 	bars := state.Book.Correct(t.Timestamp, t.Price, history)
 	// Preserve matches while a history outage leaves no studies to correct.
-	if len(state.Book.Studies) != 0 {
+	if state.Pending == nil && len(state.Book.Studies) != 0 {
 		current := condition.Observation{Price: state.Price, Indicators: state.Book.Values()}
 		state.Matches = maps.Clone(state.Matches)
 		for id := range state.Matches {
@@ -270,6 +321,9 @@ func (w *Worker) correct(s *instrument, plan *ruleset, t tick) error {
 		return err
 	}
 	s.State = state
+	if state.Pending != nil {
+		s.usePlan(plan)
+	}
 	return nil
 }
 
@@ -298,7 +352,7 @@ func (w *Worker) Live(ctx context.Context, ticks []stream.Tick) error {
 			continue
 		}
 		select {
-		case r.inbox <- job{ctx: w.ctx, ticks: []tick{{Tick: t}}, plan: r.plan}:
+		case r.inbox <- job{ctx: w.ctx, ticks: []tick{{Tick: t}}, plan: r.plan.Load()}:
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-w.ctx.Done():
@@ -352,7 +406,7 @@ func (w *Worker) Process(ctx context.Context, ticks []stream.Tick) error {
 			continue
 		}
 		select {
-		case r.inbox <- job{ctx, group, r.plan, b}:
+		case r.inbox <- job{ctx, group, r.plan.Load(), b}:
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-w.ctx.Done():
