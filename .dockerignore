@@ -7,3 +7,8 @@
 !db/*.go
 !db/init/service_privileges.sql
 !db/migrations/*.sql
+!backend/build/api.Dockerfile
+!backend/cmd/api/*.go
+!backend/app/**/*.go
+!backend/api/codegen/*.go
+**/*_test.go

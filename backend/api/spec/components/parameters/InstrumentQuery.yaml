@@ -1,0 +1,7 @@
+name: q
+in: query
+description: Case-insensitive substring of a symbol or instrument name.
+schema:
+  type: string
+  maxLength: 128
+example: AAP

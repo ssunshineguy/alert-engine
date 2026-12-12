@@ -494,7 +494,9 @@ func (s *Server) handleListAlertsRequest(args [1]string, argsEscaped bool, w htt
 
 // handleListInstrumentsRequest handles listInstruments operation.
 //
-// Return active catalog entries. Use the symbol as a value in the rule's symbols array.
+// Use the symbol as a value in the rule's symbols array. For the editor, use `?q=AA&limit=30` to
+// search active symbols and names. Exact symbol matches come first, followed by symbol prefixes and
+// other matches. Without parameters the response includes all active instruments.
 //
 // GET /instruments
 func (s *Server) handleListInstrumentsRequest(args [0]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
@@ -540,6 +542,14 @@ func (s *Server) handleListInstrumentsRequest(args [0]string, argsEscaped bool, 
 					Name: "X-Request-Id",
 					In:   "header",
 				}: params.XRequestID,
+				{
+					Name: "q",
+					In:   "query",
+				}: params.Q,
+				{
+					Name: "limit",
+					In:   "query",
+				}: params.Limit,
 			},
 			ParamsStruct: params,
 			Raw:          r,
