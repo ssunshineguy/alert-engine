@@ -1,0 +1,21 @@
+---
+description: HTTP behavior for authentication, overload, timeouts and health
+globs: "**/*.go,**/api/**,backend/compose.yaml"
+paths:
+  - "**/*.go"
+  - "**/api/**"
+  - backend/compose.yaml
+alwaysApply: false
+---
+
+# HTTP behavior
+
+Apply the [OpenAPI conventions](openapi.mdc) to the Web API. Keep the public HTTPS routes usable by the evaluator.
+
+- Scope every rule, alert and backtest query to the path's `user_id`. A fresh user can list rules with `200 {"rules":[]}` without registration, a login or a cookie. A path ID scopes data but does not prove identity.
+- Require the supplied bearer token on `POST /eval/ticks` only. Return `401` for missing or invalid credentials. Keep tokens out of logs and responses.
+- Return `201 {"rule_id":"..."}` on rule creation. Use `200` for reads and accepted ticks and document a successful 2xx deletion. Preserve contracted error statuses. Every `400` and `401` returns JSON `{"error":"..."}`, including middleware failures. Give specific validation reasons and keep internal errors private.
+- Validate the entire eval batch against per-symbol timestamps, including earlier requests and ticks in the batch. Reject earlier timestamps with `400` and apply nothing on any `400`. Use the same Rules Worker processing as WebSocket ticks. Return `200 {"accepted":N}` only when all checks and state changes are complete and saved alerts are readable.
+- Preserve or generate `X-Request-ID`. Bound bodies before decoding, admission and queue wait. Document overload and timeout responses. Include queueing, decoding and downstream I/O in the request deadline. Allow time to flush the response. Set a separate idle timeout.
+- Keep transport connection limits separate from request admission. Measure both on the actual service.
+- Keep internal liveness and readiness probes on loopback and outside application admission. Leave probe ports unpublished. Check only necessary dependencies for readiness with bounded timeouts. Liveness stays independent of storage. Align any container health check with the probe route and timeout.

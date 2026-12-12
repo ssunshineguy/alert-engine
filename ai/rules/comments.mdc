@@ -1,0 +1,76 @@
+---
+description: When and how to write comments in code, SQL, configs and scripts
+globs: "**"
+alwaysApply: true
+---
+
+# Comments
+
+Default to no comment. Names, types and small functions explain *what* the code does; the docs
+(README, OpenAPI spec, `ai/rules/`) explain *how the system works*. A comment is the
+last resort.
+
+## When a comment helps
+
+A comment explains a non-obvious reason, contract or invariant where a plausible edit could
+break it. A deliberate decision that looks like a mistake is one such case. State what must
+be preserved and why; keep general documentation in the docs and obvious semantics in names.
+
+Examples that pass:
+
+- `COMMENT ON COLUMN t_rule.price IS 'Decimal text preserves the exact price from the feed.'` — an example of precision a future reader could otherwise infer incorrectly.
+- `//nolint:gosec // The path comes from the -config flag.` — a silenced linter looks like a hack.
+- `_, _ = fmt.Fprintln(...) // Nothing to recover from if usage cannot be printed.` — an ignored
+  error looks like a bug.
+- `_ "github.com/jackc/pgx/v5/stdlib" // Registers the "pgx" driver.` — a blank import looks unused.
+
+## Do not write
+
+- Comments that restate the code, the identifier name or the type (`// Load loads the config`
+  followed by nothing new, `-- Price index` above an index named `..._stopped_idx`).
+- Narration of the change or its history (`now uses`, `changed to`, `new`, `added for`).
+- Section banners and decorative separators.
+- Commented-out code.
+- Obvious semantics or contracts already expressed by the name or type. Prefer units in names
+  (`_sec`, `_ms`), but allow a local explanation when a non-obvious meaning or caller obligation
+  prevents a concrete mistake. Link to broader rules instead of copying them.
+- Several lines where one is enough.
+
+## Protected comments
+
+- Before adding a protective comment, the AI briefly explains to the user which plausible
+  mistaken edit it prevents and what would break. Give this rationale proactively; adding it
+  within the authorized task does not require separate approval for each comment.
+- Start its text with `DND:` (Don't delete) and a concrete reason or invariant. Example:
+  `// DND: Match the claimed lease so a stale worker cannot overwrite a newer reservation.`
+  A bare tag or “do not change” is not a reason. Do not blanket-tag the codebase.
+- Explicit human approval must cover deletion, marker removal or a change to the protected
+  decision, even if the comment text remains. This includes deletion of surrounding code or
+  files. Reuse a prior approval that already covers the same change and scope.
+- Moving the comment or improving wording with its marker and protected meaning intact needs
+  no new approval. Check both the text and the associated code.
+- The tag does not prove correctness or currency. Check the decision against current code and
+  contract; report stale or misleading reasoning instead of preserving it unquestioningly.
+- Preserve ordinary Go doc comment and `//nolint` formats. Do not prepend `DND:` mechanically
+  or use the tag to excuse a redundant comment.
+
+## Go
+
+- Exported identifiers and packages get a doc comment because Go tooling expects it. Keep it to one
+  sentence that starts with the name and adds information beyond the name.
+- Unexported code gets a comment only for a useful local reason, contract or invariant above.
+- `//nolint` always carries the reason: `//nolint:gosec // The path comes from the -config flag.`
+
+## Scripts and configs
+
+- A script starts with a one-line summary, like a Go package doc. Nothing else by default.
+
+## SQL
+
+- `-- +goose Up` is a directive, not a comment.
+- Use `-- ` comments or `COMMENT ON` only for a non-obvious local reason, contract or invariant
+  above. Names should explain ordinary table, column, constraint and index semantics.
+
+## Language
+
+- Follow the [language rule](workflow.mdc#language).
