@@ -44,7 +44,16 @@ func run(ctx context.Context, args []string, out io.Writer) int {
 		return 1
 	}
 	defer pool.Close()
-	store := repository.New(pool)
+	var key string
+	if path := os.Getenv("TWELVE_DATA_KEY_FILE"); path != "" {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			log.Error("Cannot read market data configuration")
+			return 1
+		}
+		key = strings.TrimSpace(string(data))
+	}
+	store := repository.NewWithMarketKey(pool, key)
 	routes, err := controller.New(store, log)
 	if err != nil {
 		log.Error("Cannot build API routes")

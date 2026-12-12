@@ -69,6 +69,7 @@ func TestWebAPI(t *testing.T) {
 	t.Setenv("DB_SECRET_DIR", secretDir)
 	t.Setenv("API_HOST_PORT", "0")
 	t.Setenv("TWELVE_DATA_KEY_FILE", filepath.Join(secretDir, "absent"))
+	t.Setenv("API_MARKET_KEY_FILE", "./backend/build/offline")
 	t.Setenv("PG_HOST_PORT", "0")
 	t.Setenv("MAKEFLAGS", "")
 	t.Setenv("MAKEOVERRIDES", "")
@@ -186,15 +187,19 @@ func TestWebAPI(t *testing.T) {
 		if a.request(t, "GET", other, "", 200) != `{"rules":[]}` {
 			t.Fatal("rule visible to another user")
 		}
+		a.request(t, "GET", other+"/"+created.ID+"/backtest?days=30", "", 404)
+		a.request(t, "GET", rules+"/invalid-id/backtest?days=30", "", 404)
+		a.request(t, "GET", rules+"/"+created.ID+"/backtest?days=0", "", 400)
 		a.request(t, "DELETE", other+"/"+created.ID, "", 404)
 		a.request(t, "DELETE", rules+"/invalid-id", "", 404)
 		list := a.request(t, "GET", rules, "", 200)
-		for _, expected := range []string{created.ID, `"value":0.10000000000000001`, `"value":0`, `"series_type":"close"`, `"all":[{"any":[`, `"symbols":["AAPL","EUR/USD"]`} {
+		for _, expected := range []string{created.ID, `"mode":"daily"`, `"value":0.10000000000000001`, `"value":0`, `"series_type":"close"`, `"all":[{"any":[`, `"symbols":["AAPL","EUR/USD"]`} {
 			if !strings.Contains(list, expected) {
 				t.Fatalf("rule lost %s", expected)
 			}
 		}
 		a.request(t, "DELETE", rules+"/"+created.ID, "", 204)
+		a.request(t, "GET", rules+"/"+created.ID+"/backtest?days=30", "", 404)
 		a.request(t, "DELETE", rules+"/"+created.ID, "", 404)
 		if a.request(t, "GET", rules, "", 200) != `{"rules":[]}` {
 			t.Fatal("soft-deleted rule is visible")
@@ -202,6 +207,49 @@ func TestWebAPI(t *testing.T) {
 		if sql("SELECT count(*) FROM alert_engine.t_rule WHERE deleted_dt IS NOT NULL;") != "1" {
 			t.Fatal("missing soft deletion")
 		}
+	})
+
+	t.Run("legacy modes and independent indicator maps", func(t *testing.T) {
+		sql(`INSERT INTO alert_engine.t_user(login) VALUES ('legacy');
+  INSERT INTO alert_engine.t_rule(user_id,name,symbols,condition)
+  SELECT u.id, x.name, ARRAY['AAPL'], x.condition::jsonb
+  FROM alert_engine.t_user u CROSS JOIN (VALUES
+    ('price','{"left":{"price":{}},"op":"gte","right":{"value":100}}'),
+    ('daily','{"left":{"indicator":{"name":"rsi","interval":"1day"}},"op":"gt","right":{"value":50}}')
+  ) AS x(name,condition) WHERE u.login='legacy';
+  INSERT INTO alert_engine.t_alert(rule_id,symbol,triggered_dt,triggered_extra_ns,detected_dt,price,indicators)
+  SELECT r.id,'AAPL',x.dt,0,x.dt,100,x.values_json::jsonb
+  FROM alert_engine.t_rule r JOIN alert_engine.t_user u ON u.id=r.user_id CROSS JOIN (VALUES
+    ('2026-12-01 20:00:00Z'::timestamptz, '{"sma":0.10000000000000001}'),
+    ('2026-12-02 20:00:00Z'::timestamptz, '{"rsi":55}'),
+    ('2026-12-03 20:00:00Z'::timestamptz, NULL)
+  ) AS x(dt,values_json) WHERE u.login='legacy' AND r.name='daily';`)
+		var rules struct{ Rules []struct{ Name, Mode string } }
+		got := a.request(t, "GET", "/users/legacy/rules", "", 200)
+		if json.Unmarshal([]byte(got), &rules) != nil || len(rules.Rules) != 2 {
+			t.Fatal("expected both legacy rules")
+		}
+		for _, rule := range rules.Rules {
+			if rule.Mode != map[string]string{"daily": "daily", "price": "stream"}[rule.Name] {
+				t.Fatalf("unexpected legacy mode %q for %s", rule.Mode, rule.Name)
+			}
+		}
+		var history struct {
+			Alerts []struct{ Values map[string]json.RawMessage }
+		}
+		got = a.request(t, "GET", "/users/legacy/alerts?since=2026-12-01T00:00:00Z", "", 200)
+		if json.Unmarshal([]byte(got), &history) != nil || len(history.Alerts) != 3 {
+			t.Fatal("expected three alerts")
+		}
+		first, second, last := history.Alerts[0].Values, history.Alerts[1].Values, history.Alerts[2].Values
+		if len(first) != 2 || string(first["sma"]) != "0.10000000000000001" ||
+			len(second) != 2 || string(second["rsi"]) != "55" || len(last) != 1 || string(last["price"]) != "100" {
+			t.Fatal("indicators must not leak between firings")
+		}
+	})
+
+	t.Run("closed daily candle backtests", func(t *testing.T) {
+		testBacktest(t, a, sql)
 	})
 
 	t.Run("generated client and application pool", func(t *testing.T) {

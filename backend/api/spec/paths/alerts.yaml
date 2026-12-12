@@ -7,10 +7,11 @@ parameters:
 get:
   operationId: listAlerts
   tags: [Alerts]
-  summary: List live alerts
+  summary: List stream and daily alerts
   description: |
     Return this user's saved firings with `detected_at >= since`, oldest
     detection first. An event may have happened earlier than the filter time.
+    Daily alerts include the close price and observed indicators in values.
     The result includes committed evaluation ticks. A user with no matching
     alerts receives an empty array.
   responses:

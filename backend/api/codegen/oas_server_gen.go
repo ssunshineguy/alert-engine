@@ -47,8 +47,8 @@ type WebAPIHandler interface {
 	// trading calendars. Align indicators by candle date, use the close for price and use earlier
 	// observations for crossings. Only firings inside the window appear in the response.
 	//
-	// Each fundamental field uses one current snapshot throughout the window. A missing field makes its
-	// comparison false. Backtests leave live rule state and alert history unchanged.
+	// Use price in either mode and indicators with interval 1day. Intraday indicators, fields, news and
+	// EVAL: symbols cannot be backtested. Backtests leave live rule state and alert history unchanged.
 	//
 	// The example shows the daily momentum rule over the 30 AAPL trading days ending on 2026-12-11.
 	//
@@ -76,8 +76,9 @@ type WebAPIHandler interface {
 	// ListAlerts implements listAlerts operation.
 	//
 	// Return this user's saved firings with `detected_at >= since`, oldest detection first. An event may
-	// have happened earlier than the filter time. The result includes committed evaluation ticks. A user
-	// with no matching alerts receives an empty array.
+	// have happened earlier than the filter time. Daily alerts include the close price and observed
+	// indicators in values. The result includes committed evaluation ticks. A user with no matching alerts
+	// receives an empty array.
 	//
 	// GET /users/{user_id}/alerts
 	ListAlerts(ctx context.Context, params ListAlertsParams) (ListAlertsRes, error)

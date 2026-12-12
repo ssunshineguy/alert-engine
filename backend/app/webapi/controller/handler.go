@@ -12,6 +12,8 @@ import (
 	"github.com/shopspring/decimal"
 
 	api "alert-engine/backend/api/codegen"
+	"alert-engine/backend/app/daily"
+	"alert-engine/backend/app/stream/condition"
 	"alert-engine/backend/app/webapi"
 )
 
@@ -20,6 +22,7 @@ type Store interface {
 	Login(context.Context, string) error
 	CreateRule(context.Context, string, webapi.Rule) (string, error)
 	ListRules(context.Context, string) ([]webapi.Rule, error)
+	Backtest(context.Context, string, string, int) ([]daily.Result, bool, error)
 	ListAlerts(context.Context, string, time.Time) ([]webapi.Alert, error)
 	DeleteRule(context.Context, string, string) (bool, error)
 	Instruments(context.Context, string, int) ([]webapi.Instrument, error)
@@ -96,7 +99,13 @@ func (h handler) CreateRule(ctx context.Context, req *api.RuleCreate, p api.Crea
 	if err != nil {
 		return nil, err
 	}
-	id, err := h.store.CreateRule(ctx, string(p.UserID), webapi.Rule{Name: string(req.Name), Symbols: symbols, Condition: raw})
+	mode, err := condition.ResolveMode(raw, string(req.Mode.Value))
+	if err != nil {
+		return reject(err.Error())
+	}
+	id, err := h.store.CreateRule(ctx, string(p.UserID), webapi.Rule{
+		Name: string(req.Name), Symbols: symbols, Condition: raw, Mode: mode,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -141,6 +150,14 @@ func (h handler) ListRules(ctx context.Context, p api.ListRulesParams) (api.List
 		entry := &rules[i]
 		entry.RuleID = api.RuleId(r.ID)
 		entry.Name = api.RuleName(r.Name)
+		if r.Mode == "" {
+			mode, err := condition.ResolveMode(r.Condition, "")
+			if err != nil {
+				mode = string(api.RuleModeStream)
+			}
+			r.Mode = mode
+		}
+		entry.Mode = api.NewOptRuleMode(api.RuleMode(r.Mode))
 		entry.Symbols = make(api.Symbols, len(r.Symbols))
 		for j, s := range r.Symbols {
 			entry.Symbols[j] = api.Symbol(s)

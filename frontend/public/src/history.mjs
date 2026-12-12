@@ -28,8 +28,8 @@ export function history(api, rule) {
         filter.step = '1';
     } else {
         filter.inputMode = 'numeric';
-        filter.pattern = '[1-9][0-9]*';
-        filter.title = 'Enter a positive number of trading days.';
+        filter.pattern = '[1-9][0-9]{0,2}|[1-4][0-9]{3}';
+        filter.title = 'Enter 1 to 4999 trading days.';
     }
     filter.required = true;
     const form = element('form', 'line endfield');

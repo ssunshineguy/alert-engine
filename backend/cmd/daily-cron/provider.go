@@ -10,11 +10,15 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"alert-engine/backend/app/daily"
 )
 
 var (
 	errForbidden = errors.New("access denied")
-	errLimit     = errors.New("rate limited")
+	errLimit     = daily.ErrLimit
 	errPayload   = errors.New("invalid series")
 	errProvider  = errors.New("provider failure")
 	decimal      = regexp.MustCompile(`^[+-]?[0-9]+(\.[0-9]+)?$`)
@@ -33,6 +37,14 @@ type provider struct {
 	client        *http.Client
 	key, endpoint string
 	next          time.Time
+	conn          *pgx.Conn
+}
+
+func (p *provider) block(ctx context.Context) error {
+	if p.conn == nil {
+		return errLimit
+	}
+	return errors.Join(errLimit, daily.Block(ctx, p.conn))
 }
 
 // A single serial caller spaces all requests at least 100ms apart (600/minute).
@@ -49,6 +61,11 @@ func (p *provider) get(ctx context.Context, path string, q url.Values) (result [
 		return nil, err
 	}
 	req.Header.Set("Authorization", "apikey "+p.key)
+	if p.conn != nil {
+		if err := daily.Reserve(ctx, p.conn); err != nil {
+			return nil, err
+		}
+	}
 	p.next = time.Now().Add(100 * time.Millisecond)
 	resp, err := p.client.Do(req)
 	if err != nil {
@@ -60,7 +77,7 @@ func (p *provider) get(ctx context.Context, path string, q url.Values) (result [
 		}
 	}()
 	if resp.StatusCode == 429 {
-		return nil, errLimit
+		return nil, p.block(ctx)
 	}
 	if resp.StatusCode == http.StatusForbidden {
 		return nil, errForbidden
@@ -94,7 +111,7 @@ func (p *provider) fetch(ctx context.Context, symbol string, now time.Time, cuto
 		return nil, errPayload
 	}
 	if series.Code == 429 {
-		return nil, errLimit
+		return nil, p.block(ctx)
 	}
 	if series.Status != "ok" || series.Meta.Interval != "1day" || !strings.EqualFold(series.Meta.Symbol, symbol) || len(series.Values) == 0 || len(series.Values) > 30 {
 		return nil, errPayload

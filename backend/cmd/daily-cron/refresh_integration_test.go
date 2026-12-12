@@ -80,6 +80,8 @@ func TestDailyRefresh(t *testing.T) {
  INSERT INTO alert_engine.t_rule(user_id,name,symbols,condition,deleted_dt)
  SELECT id,'daily',symbols,'{"left":{"price":{}},"op":"gt","right":{"value":1}}',deleted FROM alert_engine.t_user
  CROSS JOIN (VALUES(ARRAY['BTC/USD','EVAL:A','OFF'],NULL::timestamptz),(ARRAY['BTC/USD'],NULL),(ARRAY['DEL'],now())) AS rules(symbols,deleted);
+ UPDATE alert_engine.t_rule SET mode='daily',create_dt='2026-12-10 12:00Z',
+ condition='{"left":{"price":{}},"op":"gt","right":{"value":0.1}}' WHERE cardinality(symbols)=3;
  INSERT INTO alert_engine.t_daily_candle(symbol,date,open,high,low,close,indicators)
  VALUES('BTC/USD','2026-09-01',1,1,1,1,'{}'),('BTC/USD','2026-12-10',1,1,1,1,'{"rsi:14":42}');`)
 	var calls atomic.Int32
@@ -122,6 +124,10 @@ func TestDailyRefresh(t *testing.T) {
 	if err != nil || !ok || calls.Load() != 1 {
 		t.Fatalf("invalid refresh: %v calls=%d", err, calls.Load())
 	}
+	testDailyFiring(t, ctx, conn, job.log, cycle)
+	if calls.Load() != 1 {
+		t.Fatal("fetched fresh candles again")
+	}
 	sql(`UPDATE alert_engine.t_rule SET symbols=ARRAY['AAA','BBB','CCC','BTC/USD']`)
 	var attempts atomic.Int32
 	limited := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -148,9 +154,18 @@ func TestDailyRefresh(t *testing.T) {
 		if err := job.cycle(ctx, cfg, now); !errors.Is(err, errLimit) || attempts.Load() != want {
 			t.Fatalf("rate limit: %v, attempts %d", err, attempts.Load())
 		}
+		if err := conn.QueryRow(ctx, "SELECT used=610 FROM alert_engine.t_market_budget WHERE id=1").Scan(&ok); err != nil || !ok {
+			t.Fatalf("provider 429 did not exhaust shared budget: %v", err)
+		}
+		// Freeze the exhausted budget across a real minute boundary during the retry.
+		sql("UPDATE alert_engine.t_market_budget SET minute_dt=date_trunc('minute',clock_timestamp())+make_interval(mins=>1)")
+		if err := job.cycle(ctx, cfg, now); !errors.Is(err, errLimit) || attempts.Load() != want {
+			t.Fatalf("provider retried before credit reset: %v, attempts %d", err, attempts.Load())
+		}
+		sql("DELETE FROM alert_engine.t_market_budget")
 		now = nextMinute(now)
 	}
-	sql("UPDATE alert_engine.t_rule SET deleted_dt=now()")
+	sql("UPDATE alert_engine.t_rule SET deleted_dt=greatest(now(),create_dt)")
 	now = now.Add(24 * time.Hour)
 	cycle()
 	if err := conn.QueryRow(ctx, "SELECT NOT EXISTS(SELECT FROM alert_engine.t_daily_candle)").Scan(&ok); err != nil || !ok {
@@ -159,4 +174,69 @@ func TestDailyRefresh(t *testing.T) {
 	if calls.Load() != 1 {
 		t.Fatal("fetched deleted rules")
 	}
+}
+
+func testDailyFiring(t *testing.T, ctx context.Context, conn *pgx.Conn, log *slog.Logger, cycle func()) {
+	t.Helper()
+	assert := func(query string) {
+		t.Helper()
+		var ok bool
+		if err := conn.QueryRow(ctx, query).Scan(&ok); err != nil || !ok {
+			t.Fatalf("daily invariant failed: %s (%v)", query, err)
+		}
+	}
+	assert(`SELECT count(*)=1 AND bool_and(symbol='BTC/USD' AND price=0.10000000000000001
+ AND triggered_dt='2026-12-11 00:00Z') FROM alert_engine.t_alert`)
+	assert(`SELECT count(*)=1 AND bool_and(date='2026-12-11' AND matched) FROM alert_engine.t_daily_state`)
+	_, err := conn.Exec(ctx, `
+ UPDATE alert_engine.t_daily_candle SET
+ close=CASE WHEN date IN ('2026-12-08','2026-12-10') THEN 0.1 ELSE close END,
+ indicators=jsonb_build_object('rsi?time_period=14',CASE WHEN date='2026-12-10' THEN 55 ELSE 32 END);
+ INSERT INTO alert_engine.t_rule(user_id,name,symbols,condition,mode,create_dt)
+ SELECT id,name,ARRAY['BTC/USD','BTC/USD'],rule::jsonb,mode,'2026-12-09 00:00Z'
+ FROM alert_engine.t_user CROSS JOIN (VALUES
+ ('cross','daily','{"left":{"price":{}},"op":"crosses_above","right":{"value":0.1}}'),
+ ('legacy',NULL,'{"left":{"indicator":{"name":"rsi","interval":"1day","time_period":14}},"op":"lt","right":{"value":40}}'),
+ ('disabled','stream','{"left":{"price":{}},"op":"gt","right":{"value":0}}'),
+ ('resumed','daily','{"left":{"price":{}},"op":"gt","right":{"value":0.1}}'),
+ ('after-close','daily','{"left":{"price":{}},"op":"gt","right":{"value":0}}'),
+ ('news','daily','{"news":{}}'),
+ ('fundamental','daily','{"left":{"field":"earnings.earnings.0.eps_actual"},"op":"gt","right":{"value":0}}'),
+ ('never','daily','{"left":{"price":{}},"op":"lt","right":{"value":0}}')
+ ) v(name,mode,rule);
+ UPDATE alert_engine.t_rule SET create_dt='2026-12-12 00:00Z' WHERE name='after-close';
+ INSERT INTO alert_engine.t_daily_state(rule_id,symbol,date,matched)
+ SELECT id,'BTC/USD','2026-12-09',true FROM alert_engine.t_rule WHERE name='resumed';`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cycle()
+	cycle()
+	assert(`SELECT count(*)=5 AND bool_and(s.date='2026-12-11' AND s.matched=(r.name<>'never'))
+ FROM alert_engine.t_daily_state s JOIN alert_engine.t_rule r ON r.id=s.rule_id`)
+	assert(`SELECT count(*)=6 AND count(*) FILTER(WHERE r.name='legacy' AND a.indicators='{"rsi":32}'::jsonb)=2
+ AND count(*) FILTER(WHERE r.name='cross' AND a.price=0.10000000000000001 AND a.indicators='{}')=2
+ AND count(*) FILTER(WHERE triggered_dt='2026-12-10 00:00Z')=2
+ AND count(*) FILTER(WHERE r.name='resumed' AND triggered_dt='2026-12-12 00:00Z')=1
+ AND count(*) FILTER(WHERE triggered_dt='2026-12-12 00:00Z')=3
+ FROM alert_engine.t_alert a JOIN alert_engine.t_rule r ON r.id=a.rule_id`)
+	db := store{conn, log}
+	r := dailyRule{last: "2026-12-11"}
+	if err := conn.QueryRow(ctx, `SELECT id::text FROM alert_engine.t_rule WHERE name='never'`).Scan(&r.id); err != nil {
+		t.Fatal(err)
+	}
+	alerts := []dailyAlert{{Triggered: time.Date(2026, 12, 13, 0, 0, 0, 0, time.UTC), Price: "invalid"}}
+	if err := db.commitDaily(ctx, "BTC/USD", r, "2026-12-12", true, alerts); err == nil {
+		t.Fatal("invalid price committed")
+	}
+	assert(`SELECT bool_and(date='2026-12-11') FROM alert_engine.t_daily_state`)
+	if _, err := conn.Exec(ctx, `UPDATE alert_engine.t_rule SET deleted_dt='2026-12-12 00:00Z' WHERE name='never'`); err != nil {
+		t.Fatal(err)
+	}
+	alerts[0].Price = "1"
+	if err := db.commitDaily(ctx, "BTC/USD", r, "2026-12-12", true, alerts); err != nil {
+		t.Fatal(err)
+	}
+	assert(`SELECT bool_and(date='2026-12-11') FROM alert_engine.t_daily_state`)
+	assert(`SELECT count(*)=6 FROM alert_engine.t_alert`)
 }

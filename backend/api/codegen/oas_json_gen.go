@@ -3255,6 +3255,46 @@ func (s *OptMetricParameterDefault) UnmarshalJSON(data []byte) error {
 	return s.Decode(d)
 }
 
+// Encode encodes RuleMode as json.
+func (o OptRuleMode) Encode(e *jx.Encoder) {
+	if !o.Set {
+		return
+	}
+	e.Str(string(o.Value))
+}
+
+// Decode decodes RuleMode from json.
+func (o *OptRuleMode) Decode(d *jx.Decoder) error {
+	if o == nil {
+		return errors.New("invalid: unable to decode OptRuleMode to nil")
+	}
+	o.Set = true
+	if err := o.Value.Decode(d); err != nil {
+		return err
+	}
+	return nil
+}
+
+// MarshalJSON implements stdjson.Marshaler.
+func (s OptRuleMode) MarshalJSON() ([]byte, error) {
+	if !s.Set {
+		return []byte("null"), nil
+	}
+	e := jx.Encoder{}
+	s.Encode(&e)
+	return e.Bytes(), nil
+}
+
+// UnmarshalJSON implements stdjson.Unmarshaler.
+func (s *OptRuleMode) UnmarshalJSON(data []byte) error {
+	if string(data) == "null" {
+		*s = OptRuleMode{}
+		return nil
+	}
+	d := jx.DecodeBytes(data)
+	return s.Decode(d)
+}
+
 // Encode encodes string as json.
 func (o OptString) Encode(e *jx.Encoder) {
 	if !o.Set {
@@ -3468,16 +3508,23 @@ func (s *Rule) encodeFields(e *jx.Encoder) {
 		s.Symbols.Encode(e)
 	}
 	{
+		if s.Mode.Set {
+			e.FieldStart("mode")
+			s.Mode.Encode(e)
+		}
+	}
+	{
 		e.FieldStart("condition")
 		s.Condition.Encode(e)
 	}
 }
 
-var jsonFieldsNameOfRule = [4]string{
+var jsonFieldsNameOfRule = [5]string{
 	0: "rule_id",
 	1: "name",
 	2: "symbols",
-	3: "condition",
+	3: "mode",
+	4: "condition",
 }
 
 // Decode decodes Rule from json.
@@ -3519,8 +3566,18 @@ func (s *Rule) Decode(d *jx.Decoder) error {
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"symbols\"")
 			}
+		case "mode":
+			if err := func() error {
+				s.Mode.Reset()
+				if err := s.Mode.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"mode\"")
+			}
 		case "condition":
-			requiredBitSet[0] |= 1 << 3
+			requiredBitSet[0] |= 1 << 4
 			if err := func() error {
 				if err := s.Condition.Decode(d); err != nil {
 					return err
@@ -3539,7 +3596,7 @@ func (s *Rule) Decode(d *jx.Decoder) error {
 	// Validate required fields.
 	var failures []validate.FieldError
 	for i, mask := range [1]uint8{
-		0b00001111,
+		0b00010111,
 	} {
 		if result := (requiredBitSet[i] & mask) ^ mask; result != 0 {
 			// Mask only required fields and check equality to mask using XOR.
@@ -3603,15 +3660,22 @@ func (s *RuleCreate) encodeFields(e *jx.Encoder) {
 		s.Symbols.Encode(e)
 	}
 	{
+		if s.Mode.Set {
+			e.FieldStart("mode")
+			s.Mode.Encode(e)
+		}
+	}
+	{
 		e.FieldStart("condition")
 		s.Condition.Encode(e)
 	}
 }
 
-var jsonFieldsNameOfRuleCreate = [3]string{
+var jsonFieldsNameOfRuleCreate = [4]string{
 	0: "name",
 	1: "symbols",
-	2: "condition",
+	2: "mode",
+	3: "condition",
 }
 
 // Decode decodes RuleCreate from json.
@@ -3643,8 +3707,18 @@ func (s *RuleCreate) Decode(d *jx.Decoder) error {
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"symbols\"")
 			}
+		case "mode":
+			if err := func() error {
+				s.Mode.Reset()
+				if err := s.Mode.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"mode\"")
+			}
 		case "condition":
-			requiredBitSet[0] |= 1 << 2
+			requiredBitSet[0] |= 1 << 3
 			if err := func() error {
 				if err := s.Condition.Decode(d); err != nil {
 					return err
@@ -3663,7 +3737,7 @@ func (s *RuleCreate) Decode(d *jx.Decoder) error {
 	// Validate required fields.
 	var failures []validate.FieldError
 	for i, mask := range [1]uint8{
-		0b00000111,
+		0b00001011,
 	} {
 		if result := (requiredBitSet[i] & mask) ^ mask; result != 0 {
 			// Mask only required fields and check equality to mask using XOR.
@@ -3945,6 +4019,46 @@ func (s *RuleList) MarshalJSON() ([]byte, error) {
 
 // UnmarshalJSON implements stdjson.Unmarshaler.
 func (s *RuleList) UnmarshalJSON(data []byte) error {
+	d := jx.DecodeBytes(data)
+	return s.Decode(d)
+}
+
+// Encode encodes RuleMode as json.
+func (s RuleMode) Encode(e *jx.Encoder) {
+	e.Str(string(s))
+}
+
+// Decode decodes RuleMode from json.
+func (s *RuleMode) Decode(d *jx.Decoder) error {
+	if s == nil {
+		return errors.New("invalid: unable to decode RuleMode to nil")
+	}
+	v, err := d.StrBytes()
+	if err != nil {
+		return err
+	}
+	// Try to use constant string.
+	switch RuleMode(v) {
+	case RuleModeStream:
+		*s = RuleModeStream
+	case RuleModeDaily:
+		*s = RuleModeDaily
+	default:
+		*s = RuleMode(v)
+	}
+
+	return nil
+}
+
+// MarshalJSON implements stdjson.Marshaler.
+func (s RuleMode) MarshalJSON() ([]byte, error) {
+	e := jx.Encoder{}
+	s.Encode(&e)
+	return e.Bytes(), nil
+}
+
+// UnmarshalJSON implements stdjson.Unmarshaler.
+func (s *RuleMode) UnmarshalJSON(data []byte) error {
 	d := jx.DecodeBytes(data)
 	return s.Decode(d)
 }

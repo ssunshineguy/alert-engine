@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Alert Engine API
-  version: 0.1.0
+  version: 0.2.0
   description: |
     Define one market rule for one or more symbols. Run it against daily candles
     or read the alerts it produces on a live stream.
@@ -12,7 +12,7 @@ info:
     Each symbol has independent state, including across restarts.
 
     **Choose a clock.** A backtest uses closed trading days and returns dates.
-    A stream alert records both the event time and the time the engine detected it.
+    A saved alert records both the event time and the time the engine detected it.
     Use the latter for the inclusive `since` filter.
 
     **Access.** The web app calls `POST /login` to create or reuse a login.
@@ -35,7 +35,7 @@ tags:
   - name: Backtests
     description: Evaluate a saved rule against closed daily candles.
   - name: Alerts
-    description: Read live firings by detection time.
+    description: Read stream and daily firings by detection time.
   - name: Evaluation
     description: Submit ordered ticks to the same evaluation pipeline as the live feed.
   - name: Catalogs
@@ -122,6 +122,7 @@ paths:
                 summary: Daily momentum with nested AND and OR
                 value:
                   name: AAPL momentum above its moving average
+                  mode: daily
                   symbols:
                     - AAPL
                   condition:
@@ -190,6 +191,7 @@ paths:
                 summary: Cross the threshold with the example evaluation batch
                 value:
                   name: Synthetic price crosses 1.085
+                  mode: stream
                   symbols:
                     - EVAL:A
                   condition:
@@ -269,6 +271,7 @@ paths:
                     rules:
                       - rule_id: c2b9c296-d7ac-45cf-99ca-a703f48a95e8
                         name: AAPL momentum above its moving average
+                        mode: daily
                         symbols:
                           - AAPL
                         condition:
@@ -349,16 +352,16 @@ paths:
       operationId: backtestRule
       tags:
         - Backtests
-      summary: Backtest a daily rule
+      summary: Backtest a rule on daily candles
       description: |
         Use the last `days` closed daily candles available for each symbol.
         Symbols can have different trading calendars. Align indicators by candle
         date, use the close for price and use earlier observations for crossings.
         Only firings inside the window appear in the response.
 
-        Each fundamental field uses one current snapshot throughout the window.
-        A missing field makes its comparison false. Backtests leave live rule
-        state and alert history unchanged.
+        Use price in either mode and indicators with interval 1day. Intraday
+        indicators, fields, news and EVAL: symbols cannot be backtested.
+        Backtests leave live rule state and alert history unchanged.
 
         The example shows the daily momentum rule over the 30 AAPL trading
         days ending on 2026-12-11.
@@ -406,10 +409,11 @@ paths:
       operationId: listAlerts
       tags:
         - Alerts
-      summary: List live alerts
+      summary: List stream and daily alerts
       description: |
         Return this user's saved firings with `detected_at >= since`, oldest
         detection first. An event may have happened earlier than the filter time.
+        Daily alerts include the close price and observed indicators in values.
         The result includes committed evaluation ticks. A user with no matching
         alerts receives an empty array.
       responses:
@@ -689,6 +693,18 @@ components:
         - AAPL
         - MSFT
         - SPY
+    RuleMode:
+      title: RuleMode
+      type: string
+      enum:
+        - stream
+        - daily
+      description: |
+        Evaluate on each tick (stream) or on closed daily candles (daily).
+        Omit mode when creating a rule to infer it from the condition.
+        Price-only rules default to stream. A 1day indicator, field or news
+        requires daily. Intraday indicators require stream. Mixing both clocks
+        is invalid. Lists include the resolved mode.
     PriceOperand:
       title: PriceOperand
       type: object
@@ -736,7 +752,7 @@ components:
           type: string
           minLength: 1
           pattern: \S
-          description: Twelve Data indicator name. The stream supports sma, ema, rsi, macd, bbands and roc.
+          description: Twelve Data indicator name. Only 1day indicators can produce alerts or run backtests.
           example: rsi
         interval:
           type: string
@@ -774,8 +790,8 @@ components:
           pattern: ^[^.\s]+(\.[^.\s]+)+$
           description: |
             Endpoint followed by a dotted JSON path. Numeric segments are zero-based
-            array indices. Index 0 selects the latest report. All dates in a backtest
-            use the same current snapshot. A missing path makes the comparison false.
+            array indices. Index 0 selects the latest report. Rules with fields can
+            be saved in daily mode but cannot produce alerts or run backtests yet.
           example: earnings.earnings.0.surprise_prc
     Operand:
       title: Operand
@@ -858,8 +874,8 @@ components:
     NewsCondition:
       title: NewsCondition
       description: |
-        Watch for fresh news. Each new item is a separate event for this rule
-        and symbol. Seeing the same item again does not produce a second alert.
+        A fresh news item for the current symbol. Rules with news can be saved
+        in daily mode but cannot produce alerts or run backtests yet.
       type: object
       additionalProperties: false
       required:
@@ -886,6 +902,8 @@ components:
           $ref: '#/components/schemas/RuleName'
         symbols:
           $ref: '#/components/schemas/Symbols'
+        mode:
+          $ref: '#/components/schemas/RuleMode'
         condition:
           $ref: '#/components/schemas/Condition'
     RuleList:
@@ -912,6 +930,8 @@ components:
           $ref: '#/components/schemas/RuleName'
         symbols:
           $ref: '#/components/schemas/Symbols'
+        mode:
+          $ref: '#/components/schemas/RuleMode'
         condition:
           $ref: '#/components/schemas/Condition'
     RuleCreated:
@@ -1176,6 +1196,7 @@ components:
       schema:
         type: integer
         minimum: 1
+        maximum: 4999
       example: 30
     Since:
       name: since

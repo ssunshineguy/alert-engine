@@ -214,8 +214,8 @@ func decodeBacktestRuleParams(args [2]string, argsEscaped bool, r *http.Request)
 				if err := (validate.Int{
 					MinSet:        true,
 					Min:           1,
-					MaxSet:        false,
-					Max:           0,
+					MaxSet:        true,
+					Max:           4999,
 					MinExclusive:  false,
 					MaxExclusive:  false,
 					MultipleOfSet: false,

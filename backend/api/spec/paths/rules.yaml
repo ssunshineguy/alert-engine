@@ -27,6 +27,7 @@ post:
             summary: Daily momentum with nested AND and OR
             value:
               name: AAPL momentum above its moving average
+              mode: daily
               symbols: [AAPL]
               condition:
                 all:
@@ -66,6 +67,7 @@ post:
             summary: Cross the threshold with the example evaluation batch
             value:
               name: Synthetic price crosses 1.085
+              mode: stream
               symbols: ['EVAL:A']
               condition:
                 left: {price: {}}
@@ -136,6 +138,7 @@ get:
                 rules:
                   - rule_id: c2b9c296-d7ac-45cf-99ca-a703f48a95e8
                     name: AAPL momentum above its moving average
+                    mode: daily
                     symbols: [AAPL]
                     condition:
                       all:

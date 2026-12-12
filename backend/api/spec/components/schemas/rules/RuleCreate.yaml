@@ -7,5 +7,7 @@ properties:
     $ref: ./RuleName.yaml
   symbols:
     $ref: ./Symbols.yaml
+  mode:
+    $ref: ./RuleMode.yaml
   condition:
     $ref: ../conditions/Condition.yaml

@@ -194,9 +194,6 @@ export function createFrontendServer({
         if (!port || port > 65535 || (hostPort !== 0 && port !== hostPort && port !== req.socket.localPort) ||
             (req.headers.origin && req.headers.origin !== 'http://' + req.headers.host)) {
             problem(req, res, 403, 'Use the local frontend origin.');
-        } else if (path === '/features.mjs') {
-            res.writeHead(200, { 'Content-Type': 'text/javascript', 'Cache-Control': 'no-store' });
-            res.end('export const calculations = ' + (process.env.ENABLE_CALCULATIONS === '1') + ';');
         } else if (path === null) {
             problem(req, res, 400, 'Invalid request path.');
         } else if (/^\/(login|metrics|instruments|users\/[^/]+\/(alerts|rules(?:\/[^/]+(?:\/backtest)?)?))$/.test(req.url.split('?')[0])) {

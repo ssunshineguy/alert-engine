@@ -198,14 +198,18 @@ func TestWorkerStack(t *testing.T) {
 	frontend := api
 	frontend.webURL = address("frontend")
 	const threshold = `{"name":"threshold","symbols":["EVAL:A","EVAL:B"],"condition":{"left":{"price":{}},"op":"gt","right":{"value":100}}}`
-	var created struct {
+	const dailyThreshold = `{"name":"daily threshold","mode":"daily","symbols":["EVAL:A"],"condition":{"left":{"price":{}},"op":"gt","right":{"value":100}}}`
+	var created, daily struct {
 		RuleID string `json:"rule_id"`
 	}
 	if err := frontend.request(http.MethodPost, frontend.webURL+"/users/alice/rules", "", []byte(threshold), http.StatusCreated, &created); err != nil {
 		t.Fatal(err)
 	}
-	if created.RuleID == "" {
-		t.Fatal("missing rule ID")
+	if err := frontend.request(http.MethodPost, frontend.webURL+"/users/daily/rules", "", []byte(dailyThreshold), http.StatusCreated, &daily); err != nil {
+		t.Fatal(err)
+	}
+	if created.RuleID == "" || daily.RuleID == "" || created.RuleID == daily.RuleID {
+		t.Fatal("expected distinct stream and daily rule IDs")
 	}
 	sql(`INSERT INTO alert_engine.t_user(login) VALUES ('bob'),('carol');
  INSERT INTO alert_engine.t_rule(user_id,name,symbols,condition)
@@ -232,6 +236,7 @@ func TestWorkerStack(t *testing.T) {
 	a1, a4 := tick("A", "101", 1), tick("A", "103", 4)
 	send(token, 200, tick("A", "99", 0), a1, tick("A", "102", 2), tick("A", "98", 3), a4)
 	original := api.checkAlerts(t, "alice", since, a1, a4)
+	api.checkAlerts(t, "daily", since)
 	proxied := frontend.checkAlerts(t, "alice", since, a1, a4)
 	for i, alert := range original {
 		if proxied[i].ID != alert.ID {
@@ -278,6 +283,7 @@ func TestWorkerStack(t *testing.T) {
 		}
 	}
 	api.checkAlerts(t, "alice", since, a1, a4, b1, b2, a6)
+	api.checkAlerts(t, "daily", since)
 	sql(`UPDATE alert_engine.t_rule SET deleted_dt=now() WHERE name='threshold';
  INSERT INTO alert_engine.t_rule(user_id,name,symbols,condition)
  SELECT id,'replacement',ARRAY['EVAL:A'],'{"all":[{"left":{"price":{}},"op":"gte","right":{"value":110}},

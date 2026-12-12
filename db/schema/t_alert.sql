@@ -8,6 +8,7 @@ CREATE TABLE alert_engine.t_alert (
     triggered_extra_ns smallint NOT NULL,
     detected_dt timestamp with time zone NOT NULL,
     price numeric NOT NULL,
+    indicators jsonb,
     CONSTRAINT ck_alert_symbol CHECK ((symbol ~ '[^[:space:]]'::text)),
     CONSTRAINT ck_alert_triggered_extra_ns CHECK (((triggered_extra_ns >= 0) AND (triggered_extra_ns <= 999)))
 );

@@ -5,4 +5,5 @@ description: Number of closed daily candles to evaluate for each symbol.
 schema:
   type: integer
   minimum: 1
+  maximum: 4999
 example: 30

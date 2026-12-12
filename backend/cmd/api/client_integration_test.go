@@ -63,7 +63,7 @@ func testGeneratedClient(t *testing.T, parent context.Context, address, password
 		t.Fatal("metric lookup failed")
 	}
 	var rule api.RuleCreate
-	const raw = `{"name":"generated","symbols":["EVAL:X"],"condition":{"any":[{"all":[{"left":{"value":0.10000000000000001},"op":"gt","right":{"value":0.1}}]},{"news":{}}]}}`
+	const raw = `{"name":"generated","mode":"daily","symbols":["EVAL:X"],"condition":{"any":[{"all":[{"left":{"value":0.10000000000000001},"op":"gt","right":{"value":0.1}}]},{"news":{}}]}}`
 	if err := rule.UnmarshalJSON([]byte(raw)); err != nil {
 		t.Fatal(err)
 	}
@@ -76,6 +76,9 @@ func testGeneratedClient(t *testing.T, parent context.Context, address, password
 	list, ok := entries.(*api.RuleListHeaders)
 	if err != nil || !ok || len(list.Response.Rules) != 1 {
 		t.Fatal("rule listing failed")
+	}
+	if mode, set := list.Response.Rules[0].Mode.Get(); !set || mode != api.RuleModeDaily {
+		t.Fatal("client and storage lost the selected mode")
 	}
 	doc, err := list.Response.Rules[0].Condition.MarshalJSON()
 	if err != nil || !strings.Contains(string(doc), `"value":0.10000000000000001`) || !strings.Contains(string(doc), `"news":{}`) {

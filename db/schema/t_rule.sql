@@ -8,6 +8,7 @@ CREATE TABLE alert_engine.t_rule (
     condition jsonb NOT NULL,
     create_dt timestamp with time zone DEFAULT now() NOT NULL,
     deleted_dt timestamp with time zone,
+    mode text,
     CONSTRAINT ck_rule_condition CHECK (((jsonb_typeof(condition) = 'object'::text) AND (condition <> '{}'::jsonb))),
     CONSTRAINT ck_rule_deleted_dt CHECK ((deleted_dt >= create_dt)),
     CONSTRAINT ck_rule_name CHECK ((name ~ '[^[:space:]]'::text)),

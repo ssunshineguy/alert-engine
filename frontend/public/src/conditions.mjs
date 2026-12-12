@@ -42,3 +42,14 @@ export function parameter(value, spec, label) {
     if (spec.max != null && compare(decimal, spec.max) > 0) throw new Error(label + ' must be at most ' + spec.max + '.');
     return decimal;
 }
+
+export function canBacktest(rule) {
+    function supported(node) {
+        const children = node.all || node.any;
+        if (children) return children.every(supported);
+        if (node.news) return false;
+        return [node.left, node.right].every(operand =>
+            'price' in operand || 'value' in operand || operand.indicator?.interval === '1day');
+    }
+    return !rule.symbols.some(symbol => symbol.startsWith('EVAL:')) && supported(rule.condition);
+}

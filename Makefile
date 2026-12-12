@@ -42,9 +42,11 @@ down:
 	$(COMPOSE) down
 
 test-db:
-	go test -mod=readonly -tags=integration -count=1 -timeout=4m -v ./backend/cmd/migrate ./backend/cmd/daily-cron
+	go test -mod=readonly -tags=integration -count=1 -timeout=4m -v ./backend/cmd/migrate ./backend/cmd/daily-cron ./backend/app/daily
 
 export TWELVE_DATA_KEY_FILE ?= $(HOME)/.tokens/twelwedata
+export API_UID ?= $(shell id -u)
+export API_MARKET_KEY_FILE ?= $(if $(wildcard $(TWELVE_DATA_KEY_FILE)),$(TWELVE_DATA_KEY_FILE),$(CURDIR)/backend/build/offline)
 export DAILY_CRON_UID ?= $(shell id -u)
 
 .PHONY: daily-cron check-daily-key
