@@ -185,11 +185,7 @@ func (s *instrument) apply(ctx context.Context, w *Worker, plan *ruleset, ticks 
 			if !match {
 				continue
 			}
-			at := t.ReceivedAt
-			if at.IsZero() {
-				at = t.Timestamp
-			}
-			u.Alerts = append(u.Alerts, stream.Alert{RuleID: id, Symbol: t.Symbol, Price: t.Price, TriggeredAt: at, DetectedAt: w.now().UTC(), Indicators: values(rule, now)})
+			u.Alerts = append(u.Alerts, stream.Alert{RuleID: id, Symbol: t.Symbol, Price: t.Price, TriggeredAt: t.Timestamp, DetectedAt: w.now().UTC(), Indicators: values(rule, now)})
 		}
 		next.Price = t.Price
 	}

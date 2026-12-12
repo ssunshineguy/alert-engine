@@ -24,7 +24,7 @@ Describe the Web API and recursive rule schema in split OpenAPI 3.1 sources. Ver
 
 - Use the exact paths `/users/{user_id}/rules`, `/users/{user_id}/rules/{rule_id}`, `/users/{user_id}/rules/{rule_id}/backtest`, `/users/{user_id}/alerts` and `/eval/ticks`. Never insert a version prefix.
 - Use camelCase verb-noun operation IDs such as `createRule` and snake_case parameters, JSON fields and enum values.
-- Use UTC RFC 3339 `date-time` for tick `timestamp`, alert `triggered_at` (WebSocket receipt, evaluation tick time or candle close), `detected_at` (detection time) and `since`. Backtest `triggered_at` is the candle date in `YYYY-MM-DD` format.
+- Use UTC RFC 3339 `date-time` for tick `timestamp`, alert `triggered_at` (provider tick, evaluation tick, candle close or press release publication), `detected_at` (detection time) and `since`. Backtest `triggered_at` is the candle date in `YYYY-MM-DD` format.
 
 ## Operations
 

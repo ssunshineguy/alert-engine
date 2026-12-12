@@ -1,8 +1,47 @@
 # Alert Engine
 
-Create price alerts for one or more symbols, track live quotes, or backtest a rule on closed daily candles.
+Build alerts for live prices, technical indicators, fundamentals and press releases. Test daily rules on historical candles and review alerts for each symbol.
 
 [Try Alert Engine live](https://sunshineguy.tech/hackaton/). Pick a disposable login. Anyone who knows it can view your alerts and edit your rules.
+
+## Run locally
+
+Install Docker with Compose v2, Make, Bash and OpenSSL. Start Docker and run these commands from the repository root.
+
+**Full engine.** Save your [Twelve Data API key](https://twelvedata.com/) in a private file outside the repository. The file should contain only the key on one line. Set the path to your file and start the stack.
+
+```sh
+export TWELVE_DATA_KEY_FILE="$HOME/.config/twelvedata/key"
+make up
+```
+
+Open [the web app](http://localhost:18084) and choose a login. The same address serves as the base URL for the [HTTP API](backend/api/bundle/openapi.yaml), including public `POST /eval/ticks`. Compose starts PostgreSQL, runs migrations and starts the API, web app and three workers.
+
+**Without a key.** Run `make frontend-up` to explore the editor, manage rules and review stored alerts. This starts PostgreSQL, migrations, the API and the web app. It skips the workers, so there are no live updates or evaluation ticks. Backtests need cached data when the API has no key.
+
+**Stop or switch modes.** Run `make down` first. The PostgreSQL volume survives shutdown.
+
+## Hackathon levels
+
+We implemented features for all nine [levels](https://github.com/twelvedata/hackathon-backend#levels). We verified the public cases on `21060c6` using the [organizers’ test runner and reference data](https://github.com/twelvedata/hackathon-backend/tree/main/evals) with local REST and WebSocket simulators. All 8 validation and 5 rule management cases passed. The results below describe local tests.
+
+| Level | What works | Evidence and limits |
+| --- | --- | --- |
+| 1. Daily data | Backtests over closed trading days with price, indicators and nested conditions | 13/13 public cases passed. |
+| 2. Stream | WebSocket quotes and per-symbol price rules | 9/9 public checks passed on the simulator. The event time fix is covered by separate worker tests. |
+| 3. Restart | Persistent state and automatic resubscription | 3/3 public checks passed after `SIGKILL` of the API and stream worker. A new rule fired within 30 seconds. |
+| 4. Stream indicators | SMA, EMA, RSI, MACD, Bollinger Bands and ROC on 1-minute, 5-minute and hourly candles | Agreement with Twelve Data within 0.5% remains unverified. |
+| 5. Stream at scale | Per-symbol indexes and bounded queues | No missing, extra or duplicate alerts in the six WebSocket runs below. Database visibility exceeded one second in one run. |
+| 6. Fundamentals | Nested fields and array indexes. Each backtest uses one current snapshot across all dates. | 3/3 public cases passed. |
+| 7. Daily data at scale | Parallel refresh with a shared credit budget | The simulated provider saw at most 610 requests per minute. Freshness across all instruments remains unverified. |
+| 8. News and earnings | Press release alerts and daily earnings comparisons | Earnings cases passed. Live press release delivery remains unverified. |
+| 9. UI | Rule builder, active rules, backtests and alert history | 6/6 frontend tests passed. |
+
+### Local load tests
+
+The WebSocket simulator sent 1,000 to 10,000 ticks per second across 1,000 symbols and 6,000 price rules for 300 users. Six runs produced all 525,000 expected alerts. At 10,000 ticks per second over 9 seconds, the 99th percentile from send to detection was 1.17 ms. The stream worker peaked at 101.3 MiB in the container samples. We also polled PostgreSQL every 100 ms for a sample of rules. In the first run, 13 of 300 observations took over a second to appear, with a maximum of 1.12 seconds. This measurement includes polling delay.
+
+The daily test used 2,100 instruments. After a simulated `429`, the provider saw no more requests until the next UTC minute. It then received 610 requests in each of the next three minutes. During the fourth minute after the reset, 2,033 of 2,100 instruments had fresh candles and 204 of 210 earnings snapshots had refreshed.
 
 ## Architecture
 
@@ -11,120 +50,32 @@ Create price alerts for one or more symbols, track live quotes, or backtest a ru
 | Component | Responsibility |
 | --- | --- |
 | Web Admin (`frontend`) | Lets you build rules, run backtests and review alerts. It forwards requests to the API and sends test ticks to the stream worker. |
-| API (`api`) | Manages rules, lists instruments and metrics, runs backtests and returns alert history. |
+| API (`api`) | Manages rules, serves instrument and metric catalogs, runs backtests and returns alert history. Backtests can fetch missing data from Twelve Data. |
 | Stream Worker (`rules-worker`) | Receives quotes over a Twelve Data WebSocket, evaluates live rules for each symbol and saves alerts. |
-| Daily Worker (`daily-cron`) | Fetches closed daily candles from Twelve Data, calculates indicators, evaluates daily rules and saves alerts. |
+| Daily Worker (`daily-cron`) | Fetches closed daily candles from Twelve Data, loads indicator values and fundamentals, evaluates daily rules and saves alerts. |
+| News Worker (`news-worker`) | Polls Twelve Data for press releases on subscribed symbols and records alerts for new items. |
 | PostgreSQL (`postgres`) | Stores rules, candles, evaluation state and alert history. The `migrate` job applies schema changes at startup. |
 
-Combine comparisons with `all` (AND) or `any` (OR). You can nest groups. Each symbol triggers an alert when its rule becomes true. The rule must become false before it can fire again for that symbol. See the [OpenAPI specification](backend/api/bundle/openapi.yaml) for operators, constraints and examples.
+Combine comparisons with `all` (AND) or `any` (OR). You can nest groups. Keep intraday indicators separate from daily indicators and fundamental fields. A news rule stands on its own. See the [OpenAPI specification](backend/api/bundle/openapi.yaml) for operators, constraints and examples.
 
-## Run locally
+## How a tick finds its rules
 
-Install Docker with Compose v2 or later, Make, Bash and OpenSSL. Start Docker and run the commands from the repository root.
+The stream worker processes ticks in order for each symbol. Each symbol has its own in-memory index. When its rules change, the worker rebuilds that index and checks the full set for that symbol on the next tick.
 
-### Without a Twelve Data key
+For example, if the price rises from 99 to 101, the worker looks up thresholds in that range in a B-tree. For comparisons such as price versus a moving average, it tracks which rules depend on each input. A change to either input selects the rule. Indicator values change only when a candle closes. The worker combines candidate rule IDs, checks each complete condition once and revisits a matched crossing on the next tick so it can reset.
 
-To explore the rule editor, run the following command and open [http://localhost:18084](http://localhost:18084). Choose a login to get started.
+WebSocket quotes and public `POST /eval/ticks` requests use the same evaluation logic. Stream alerts preserve the provider or submitted tick timestamp in `triggered_at`. The worker records when it detected the match in `detected_at`. Symbols prefixed with `EVAL:` use only submitted ticks. They skip WebSocket subscriptions and historical warm-up. Their clock advances with the timestamps in the request.
 
-```sh
-make frontend-up
-```
+## How we prevent duplicate alerts
 
-Choose one command depending on which services you need. None of these commands starts a worker.
+A stream or daily rule tracks its last result separately for each symbol. An initial match fires once. Further matches are silent until the condition becomes false and then true again. For example, `price > 100` fires at 101 and 103 in the sequence `99 → 101 → 102 → 98 → 103`.
 
-| Command | What starts |
-| --- | --- |
-| `make frontend-up` | Web app, API and PostgreSQL. You can manage rules and view saved alerts. |
-| `make api-up` | [API](http://localhost:18083) and PostgreSQL, without the web app. |
-| `make db-migrate` | PostgreSQL, then a one-off job that applies pending migrations. |
-| `make db-up` | PostgreSQL only, on `127.0.0.1:15433`. Skips the migration job. |
+- **Stream.** PostgreSQL commits the symbol checkpoint, candles and alerts in one transaction. After a restart, the worker restores the last committed state, including the previous price and rule results.
+- **Daily.** Each rule and symbol has a last processed date and match result. One SQL statement saves the new date, match result and alerts. If another run has already advanced the date, the statement skips the insert.
+- **News.** A unique constraint on `(rule_id, news_id)` prevents a second alert when the same release appears on another page or under another symbol.
 
-### Set up the Twelve Data API key
+## How we spend Twelve Data credits
 
-Both workers need a key. Skip this step if you only want to explore the web app without live or daily updates.
+The API and all three workers share a PostgreSQL counter capped at 610 REST requests per UTC minute. Each request reserves one credit before it leaves the engine. This includes candle and indicator requests, fundamental data, trading schedules, stream warm-up and each page of press releases. A provider `429` marks the minute as exhausted. New reservations resume at the next minute boundary.
 
-1. Sign in or create an account at [Twelve Data](https://twelvedata.com/). Copy your API key from your dashboard ([Twelve Data quickstart](https://twelvedata.com/docs/introduction/libraries)).
-2. Create a private file outside the repository and open it in a text editor. If you already have a key file, skip steps 2 and 3.
-
-   ```sh
-   mkdir -p "$HOME/.tokens"
-   (umask 077 && touch "$HOME/.tokens/twelwedata")
-   chmod 600 "$HOME/.tokens/twelwedata"
-   nano "$HOME/.tokens/twelwedata"
-   ```
-
-3. Paste only the key on a single line, without quotes or a variable name. In nano, press Ctrl+O, Enter, then Ctrl+X.
-
-The [Makefile](Makefile) uses `~/.tokens/twelwedata` by default (spelled with a **w**). No export is needed for this path.
-
-**Custom path.** If your key is elsewhere, set `TWELVE_DATA_KEY_FILE` to the file path in each new shell. Replace the example path with your own.
-
-```sh
-export TWELVE_DATA_KEY_FILE="$HOME/.config/twelvedata/key"
-```
-
-### Start with market data
-
-From the repository root, run the following command to start the full stack. It checks that the key file is readable and nonempty before starting the services. To run just the file check without contacting Twelve Data, use `make check-daily-key`.
-
-```sh
-make up
-```
-
-For a smaller setup, run one of these commands instead.
-
-| Command | What starts alongside PostgreSQL |
-| --- | --- |
-| `make frontend-up rules-worker` | Web app, API and live price alerts. |
-| `make frontend-up daily-cron` | Web app, API and daily candle alerts. |
-| `make rules-worker` | Stream worker only. |
-| `make daily-cron` | Daily worker only. |
-
-The API and workers run migrations automatically before they start.
-
-### Stop or switch modes
-
-Starting a smaller setup leaves previously started services running. To switch modes, stop the current setup first, then run the new command. This keeps the PostgreSQL data volume.
-
-```sh
-make down
-```
-
-## Repository layout
-
-```text
-.
-├── Makefile                    # Local startup, tests and code generation
-├── compose.yaml                # Services, dependencies, ports and volumes
-├── go.mod                      # Go module and dependencies
-├── backend/
-│   ├── cmd/                    # Executable entry points
-│   │   ├── api/                # HTTP API server
-│   │   ├── rules-worker/       # Live quote processing
-│   │   ├── daily-cron/         # Daily refresh and rule evaluation
-│   │   └── migrate/            # Database migration runner
-│   ├── app/
-│   │   ├── webapi/             # Request handlers and database queries
-│   │   ├── stream/             # Quote feed, conditions and live rule state
-│   │   └── daily/              # Trading calendar, candles and backtests
-│   ├── api/
-│   │   ├── spec/               # OpenAPI source files
-│   │   ├── bundle/openapi.yaml # Combined API specification
-│   │   └── codegen/            # Generated Go bindings
-│   ├── build/                  # Dockerfiles and OpenAPI tooling config
-│   └── scripts/                # Local database setup and schema export
-├── frontend/
-│   ├── server.mjs              # Static file server and request proxy
-│   └── public/
-│       ├── index.html          # Web app entry point
-│       ├── styles.css          # Styles
-│       └── src/                # Rule editor, API client and alert history
-├── db/
-│   ├── init/                   # PostgreSQL bootstrap and role grants
-│   ├── migrations/             # Ordered SQL migrations
-│   ├── schema/                 # Schema snapshots
-│   └── tests/                  # Schema and access checks
-├── docs/architecture.png       # Architecture diagram
-├── scripts/                    # Development and test utilities
-└── ai/                         # Agent rules, skills and review checks
-```
+The daily worker can process up to 600 symbols concurrently. Each symbol may require several requests, so concurrency and credits are separate limits. It reuses stored candles and indicator values. The API and workers reuse fundamental responses for up to 24 hours per symbol and endpoint. The stream worker warms up live indicators from `/time_series`, then builds intraday candles from ticks and updates indicators locally.
