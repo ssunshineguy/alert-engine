@@ -34,7 +34,6 @@ type Batch struct {
 // Store commits mutated states and emitted alerts together, discarding both on error.
 type Store interface {
 	Apply(ctx context.Context, first map[string]stream.Tick, run func(Batch, func([]stream.Alert) error) error) error
-	Alerts(context.Context, string, time.Time) ([]stream.Alert, error)
 }
 
 // Worker uses the same transaction boundary for one live tick and an entire eval request.

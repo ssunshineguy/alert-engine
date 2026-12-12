@@ -6,6 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"time"
+
+	"github.com/shopspring/decimal"
 )
 
 // ErrUnavailable marks a database failure that callers can retry later.
@@ -20,6 +23,13 @@ type Rule struct {
 	Name      string
 	Symbols   []string
 	Condition json.RawMessage
+}
+
+// Alert retains both the original event time and the detection cursor.
+type Alert struct {
+	ID, RuleID, Symbol      string
+	TriggeredAt, DetectedAt time.Time
+	Price                   decimal.Decimal
 }
 
 // Instrument contains the values the rule editor needs to identify a symbol.

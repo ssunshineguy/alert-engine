@@ -11,11 +11,15 @@ ai-check:
 COMPOSE := docker compose -f compose.yaml
 export DB_SECRET_DIR ?= $(CURDIR)/.local/db
 
-.PHONY: up api-up db-up db-migrate migrate psql down test-db
+.PHONY: up frontend-up api-up db-up db-migrate migrate psql down test-db
 
 up: check-daily-key
 	@bash backend/scripts/db-secrets.sh
-	$(COMPOSE) up --detach --build --wait --wait-timeout 90 daily-cron api
+	$(COMPOSE) up --detach --build --wait --wait-timeout 90 daily-cron api frontend
+
+frontend-up:
+	@bash backend/scripts/db-secrets.sh
+	$(COMPOSE) up --detach --build --wait --wait-timeout 90 frontend
 
 api-up:
 	@bash backend/scripts/db-secrets.sh

@@ -184,11 +184,14 @@ function proxyAPI(req, res, api, timeoutMS) {
 export function createFrontendServer({
     api = new URL(DEFAULT_API),
     publicDirectory = PUBLIC_DIRECTORY,
+    hostPort,
     upstreamTimeoutMS = DEFAULT_UPSTREAM_TIMEOUT_MS,
 } = {}) {
     return createServer({ headersTimeout: 5000, requestTimeout: 10000 }, (req, res) => {
         const path = requestPath(req.url);
-        if (req.headers.host !== LOOPBACK + ':' + req.socket.localPort ||
+        const local = /^(?:127\.0\.0\.1|localhost):([1-9]\d{0,4})$/.exec(req.headers.host);
+        const port = local && Number(local[1]);
+        if (!port || port > 65535 || (hostPort !== 0 && port !== hostPort && port !== req.socket.localPort) ||
             (req.headers.origin && req.headers.origin !== 'http://' + req.headers.host)) {
             problem(req, res, 403, 'Use the local frontend origin.');
         } else if (path === '/features.mjs') {
@@ -224,13 +227,15 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
         if (!['http:', 'https:'].includes(api.protocol) || api.href !== api.origin + '/') {
             throw new Error('API_URL must be an HTTP or HTTPS origin.');
         }
-        const server = createFrontendServer({ api });
+        const host = process.env.FRONTEND_HOST || LOOPBACK;
+        const hostPort = readPort('FRONTEND_HOST_PORT', undefined, 0);
+        const server = createFrontendServer({ api, hostPort });
         server.once('error', () => {
             console.error('Unable to bind the frontend listener.');
             process.exitCode = 1;
         });
-        server.listen(frontendPort, LOOPBACK, () => {
-            console.log('Frontend available at http://' + LOOPBACK + ':' + server.address().port);
+        server.listen(frontendPort, host, () => {
+            console.log('Frontend listening on ' + host + ':' + server.address().port);
         });
     } catch (error) {
         console.error(error.message);

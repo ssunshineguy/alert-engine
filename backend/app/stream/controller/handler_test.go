@@ -16,22 +16,15 @@ import (
 	"testing/iotest"
 	"time"
 
-	"github.com/shopspring/decimal"
-
 	"alert-engine/backend/app/stream"
 )
 
 type stub struct {
 	process func(context.Context, []stream.Tick) error
-	alerts  func(context.Context, string, time.Time) ([]stream.Alert, error)
 }
 
 func (s stub) Process(ctx context.Context, ticks []stream.Tick) error {
 	return s.process(ctx, ticks)
-}
-
-func (s stub) Alerts(ctx context.Context, user string, since time.Time) ([]stream.Alert, error) {
-	return s.alerts(ctx, user, since)
 }
 
 const (
@@ -39,8 +32,6 @@ const (
 	testToken = "test-only"
 	tick      = `{"symbol":"EVAL:A","price":0.10000000000000001,"timestamp":"2026-12-12T15:00:00.480Z"}`
 	batch     = `{"ticks":[` + tick + `]}`
-	since     = "2026-12-12T15:00:00.480123Z"
-	history   = "/users/trader/alerts?since=" + since
 )
 
 func testHandler(t *testing.T, store Store, logs io.Writer) http.Handler {
@@ -167,37 +158,12 @@ func TestEvaluationProcessingErrors(t *testing.T) {
 	}
 }
 
-func TestAlerts(t *testing.T) {
-	var logs bytes.Buffer
-	h := testHandler(t, stub{alerts: func(_ context.Context, user string, lower time.Time) ([]stream.Alert, error) {
-		if lower.Format(time.RFC3339Nano) != since {
-			t.Fatal("wrong cursor")
-		}
-		switch user {
-		case "new":
-			return nil, nil
-		case "trader":
-			return []stream.Alert{{ID: "a", RuleID: "r", Symbol: "EVAL:A", TriggeredAt: lower.Add(-123 * time.Microsecond), DetectedAt: lower,
-				Price: decimal.RequireFromString("0.10000000000000001")}}, nil
-		default:
-			return nil, errors.New("private")
-		}
-	}}, &logs)
-	get := func(path string, status int) string {
-		return serve(t, h, httptest.NewRequest("GET", path, nil), status)
-	}
-	if got := get(history, 200); got != `{"alerts":[{"alert_id":"a","rule_id":"r","symbol":"EVAL:A","triggered_at":"2026-12-12T15:00:00.48Z","detected_at":"2026-12-12T15:00:00.480123Z","values":{"price":0.10000000000000001}}]}` {
-		t.Fatalf("alert lost precision: %s", got)
-	}
-	if got := get("/users/new/alerts?since="+since, 200); got != `{"alerts":[]}` || logs.Len() != 0 {
-		t.Fatal("wrong empty list or GET logged at INFO")
-	}
-	get("/users/new/alerts", 400)
-	get("/users/new/alerts?since=invalid", 400)
-	get(history+"&since="+since, 400)
-	get("/users/%20/alerts?since="+since, 400)
-	if strings.Contains(get("/users/failed/alerts?since="+since, 503), "private") {
-		t.Fatal("exposed store error")
+func TestWorkerDoesNotServeAlertHistory(t *testing.T) {
+	h := testHandler(t, stub{}, io.Discard)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/users/trader/alerts?since=2026-12-12T15:00:00Z", nil))
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("GET alert history on worker: got %d, want 404", w.Code)
 	}
 }
 

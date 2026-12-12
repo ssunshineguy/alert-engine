@@ -39,14 +39,15 @@ type testAlert struct {
 }
 
 type workerAPI struct {
-	ctx     context.Context
-	client  *http.Client
-	baseURL string
-	token   string
+	ctx       context.Context
+	client    *http.Client
+	workerURL string
+	webURL    string
+	token     string
 }
 
-func (a workerAPI) request(method, path, token string, body []byte, status int, dest any) error {
-	req, err := http.NewRequestWithContext(a.ctx, method, a.baseURL+path, bytes.NewReader(body))
+func (a workerAPI) request(method, url, token string, body []byte, status int, dest any) error {
+	req, err := http.NewRequestWithContext(a.ctx, method, url, bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
@@ -67,7 +68,7 @@ func (a workerAPI) request(method, path, token string, body []byte, status int, 
 	}
 	media, _, err := mime.ParseMediaType(resp.Header.Get("Content-Type"))
 	if resp.StatusCode != status || err != nil || media != "application/json" || resp.Header.Get("X-Request-ID") != "worker-test" {
-		return fmt.Errorf("%s %s: got HTTP %d (%s), want %d JSON with request ID", method, path, resp.StatusCode, media, status)
+		return fmt.Errorf("%s %s: got HTTP %d (%s), want %d JSON with request ID", method, req.URL.Path, resp.StatusCode, media, status)
 	}
 	if bytes.Contains(data, []byte(a.token)) {
 		return errors.New("bearer exposed in response")
@@ -92,7 +93,7 @@ func (a workerAPI) submit(token string, status int, ticks ...testTick) error {
 	var reply struct {
 		Accepted int `json:"accepted"`
 	}
-	if err := a.request(http.MethodPost, "/eval/ticks", token, data, status, &reply); err != nil {
+	if err := a.request(http.MethodPost, a.workerURL+"/eval/ticks", token, data, status, &reply); err != nil {
 		return err
 	}
 	if status == http.StatusOK && reply.Accepted != len(ticks) {
@@ -107,7 +108,7 @@ func (a workerAPI) checkAlerts(t *testing.T, login string, since time.Time, want
 		Alerts []testAlert `json:"alerts"`
 	}
 	path := "/users/" + login + "/alerts?since=" + since.UTC().Format(time.RFC3339Nano)
-	if err := a.request(http.MethodGet, path, "", nil, http.StatusOK, &reply); err != nil {
+	if err := a.request(http.MethodGet, a.webURL+path, "", nil, http.StatusOK, &reply); err != nil {
 		t.Fatal(err)
 	}
 	if reply.Alerts == nil || len(reply.Alerts) != len(want) {
@@ -135,6 +136,8 @@ func TestWorkerStack(t *testing.T) {
 	t.Setenv("DB_SECRET_DIR", filepath.Join(dir, "db"))
 	t.Setenv("PG_HOST_PORT", "0")
 	t.Setenv("WORKER_HOST_PORT", "0")
+	t.Setenv("API_HOST_PORT", "0")
+	t.Setenv("FRONTEND_HOST_PORT", "0")
 	t.Setenv("MAKEFLAGS", "")
 	t.Setenv("MAKEOVERRIDES", "")
 	for name, value := range map[string]string{"EVAL_TOKEN_FILE": token, "TWELVE_DATA_KEY_FILE": rand.Text()} {
@@ -145,7 +148,7 @@ func TestWorkerStack(t *testing.T) {
 		t.Setenv(name, path)
 	}
 
-	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
+	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)
 	defer cancel()
 	const file = "compose.yaml"
 	t.Cleanup(func() {
@@ -179,22 +182,32 @@ func TestWorkerStack(t *testing.T) {
 		run(5*time.Second, "SET statement_timeout='2s';\n"+stmt, "docker", "compose", "-f", file, "exec", "-T", "postgres",
 			"psql", "-X", "-w", "-v", "ON_ERROR_STOP=1", "-U", "api", "-d", "alert_engine")
 	}
-	address := func() string {
+	address := func(service string) string {
 		t.Helper()
-		addr := compose("port", "rules-worker", "8080")
+		addr := compose("port", service, "8080")
 		if host, _, err := net.SplitHostPort(addr); err != nil || host != "127.0.0.1" {
-			t.Fatal("expected a loopback worker port")
+			t.Fatalf("expected a loopback port for %s", service)
 		}
 		return "http://" + addr
 	}
 	run(2*time.Minute, "", "make", "rules-worker")
+	run(2*time.Minute, "", "make", "frontend-up")
 	client := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{DialContext: (&net.Dialer{Timeout: time.Second}).DialContext}}
 	defer client.CloseIdleConnections()
-	api := workerAPI{ctx: ctx, client: client, token: token, baseURL: address()}
-	sql(`INSERT INTO alert_engine.t_user(login) VALUES ('alice'),('bob'),('carol');
- INSERT INTO alert_engine.t_rule(user_id,name,symbols,condition)
- SELECT id,'threshold',ARRAY['EVAL:A','EVAL:B'],'{"left":{"price":{}},"op":"gt","right":{"value":100}}'
- FROM alert_engine.t_user WHERE login='alice';
+	api := workerAPI{ctx: ctx, client: client, token: token, workerURL: address("rules-worker"), webURL: address("api")}
+	frontend := api
+	frontend.webURL = address("frontend")
+	const threshold = `{"name":"threshold","symbols":["EVAL:A","EVAL:B"],"condition":{"left":{"price":{}},"op":"gt","right":{"value":100}}}`
+	var created struct {
+		RuleID string `json:"rule_id"`
+	}
+	if err := frontend.request(http.MethodPost, frontend.webURL+"/users/alice/rules", "", []byte(threshold), http.StatusCreated, &created); err != nil {
+		t.Fatal(err)
+	}
+	if created.RuleID == "" {
+		t.Fatal("missing rule ID")
+	}
+	sql(`INSERT INTO alert_engine.t_user(login) VALUES ('bob'),('carol');
  INSERT INTO alert_engine.t_rule(user_id,name,symbols,condition)
  SELECT id,'precision',ARRAY['EVAL:C'],'{"left":{"price":{}},"op":"gt","right":{"value":0.1}}'
  FROM alert_engine.t_user WHERE login='bob';
@@ -219,6 +232,15 @@ func TestWorkerStack(t *testing.T) {
 	a1, a4 := tick("A", "101", 1), tick("A", "103", 4)
 	send(token, 200, tick("A", "99", 0), a1, tick("A", "102", 2), tick("A", "98", 3), a4)
 	original := api.checkAlerts(t, "alice", since, a1, a4)
+	proxied := frontend.checkAlerts(t, "alice", since, a1, a4)
+	for i, alert := range original {
+		if proxied[i].ID != alert.ID {
+			t.Fatal("frontend and Web API histories disagree")
+		}
+		if alert.RuleID != created.RuleID {
+			t.Fatal("alert does not belong to the rule created through the API")
+		}
+	}
 	api.checkAlerts(t, "alice", original[0].Detected, a1, a4)
 	api.checkAlerts(t, "alice", original[1].Detected.Add(time.Nanosecond))
 	api.checkAlerts(t, "bob", since)
@@ -229,12 +251,13 @@ func TestWorkerStack(t *testing.T) {
 	precise := tick("C", "0.10000000000000001", 1)
 	send(token, 200, tick("A", "104", 4), b1, tick("B", "100", 2), tick("C", "0.1", 1), precise)
 	api.checkAlerts(t, "bob", since, precise)
+	frontend.checkAlerts(t, "bob", since, precise)
 	api.checkAlerts(t, "alice", since, a1, a4, b1)
 	api.checkAlerts(t, "carol", since)
 
 	compose("kill", "-s", "SIGKILL", "rules-worker")
 	compose("start", "--wait", "--wait-timeout", "20", "rules-worker")
-	api.baseURL = address()
+	api.workerURL = address("rules-worker")
 	send(token, 400, tick("A", "0", 3))
 	send(token, 200, tick("A", "104", 4), b2)
 	after := api.checkAlerts(t, "alice", since, a1, a4, b1, b2)
@@ -296,5 +319,6 @@ func TestWorkerStack(t *testing.T) {
 	api.checkAlerts(t, "bob", since, precise, a8)
 
 	compose("stop", "rules-worker")
-	testLiveStream(t, ctx, compose("port", "postgres", "5432"), filepath.Join(dir, "db", "rules_worker"), sql)
+	api.checkAlerts(t, "alice", since, a1, a4, b1, b2, a6)
+	testLiveStream(t, api, compose("port", "postgres", "5432"), filepath.Join(dir, "db", "rules_worker"), sql)
 }

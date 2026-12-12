@@ -133,29 +133,3 @@ func (s Store) Symbols(ctx context.Context) ([]string, error) {
 	slices.Sort(result)
 	return result, err
 }
-
-// Alerts filters on detection time, retaining history for soft-deleted rules.
-func (s Store) Alerts(ctx context.Context, login string, since time.Time) ([]stream.Alert, error) {
-	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
-	defer cancel()
-	if since.Nanosecond()%1000 != 0 {
-		since = since.Truncate(time.Microsecond).Add(time.Microsecond)
-	}
-	var result []stream.Alert
-	err := scan(ctx, s.Pool, "select_alerts", `
- SELECT a.id::text,a.rule_id::text,a.symbol,a.triggered_dt,a.triggered_extra_ns,a.detected_dt,a.price::text
- FROM alert_engine.t_alert a JOIN alert_engine.t_rule r ON r.id=a.rule_id
- JOIN alert_engine.t_user u ON u.id=r.user_id
- WHERE u.login=$1 AND a.detected_dt >= $2 ORDER BY a.detected_dt,a.id`, []any{login, since}, func(rows pgx.Rows) error {
-		var a stream.Alert
-		var ns int
-		if err := rows.Scan(&a.ID, &a.RuleID, &a.Symbol, &a.TriggeredAt, &ns, &a.DetectedAt, &a.Price); err != nil {
-			return err
-		}
-		a.TriggeredAt = a.TriggeredAt.UTC().Add(time.Duration(ns))
-		a.DetectedAt = a.DetectedAt.UTC()
-		result = append(result, a)
-		return nil
-	})
-	return result, err
-}

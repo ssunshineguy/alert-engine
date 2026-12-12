@@ -160,6 +160,11 @@ func TestWebAPI(t *testing.T) {
 			identity = row
 		}
 		a.request(t, "POST", "/login", `{"login":"  "}`, 400)
+		const history = "/users/alice/alerts?since=2026-01-01T00:00:00Z"
+		if strings.TrimSpace(a.request(t, "GET", history, "", 200)) != `{"alerts":[]}` {
+			t.Fatal("expected empty alert history")
+		}
+		a.request(t, "GET", "/users/alice/alerts", "", 400)
 		const rules = "/users/alice/rules"
 		const other = "/users/bob/rules"
 		if a.request(t, "GET", other, "", 200) != `{"rules":[]}` {
@@ -222,6 +227,7 @@ func TestWebAPI(t *testing.T) {
 	a.request(t, "POST", "/eval/ticks", `{"ticks":[]}`, 401)
 	command("", "docker", "compose", "-f", "compose.yaml", "stop", "-t", "5", "postgres")
 	a.request(t, "GET", "/metrics", "", 503)
+	a.request(t, "GET", "/users/alice/alerts?since=2026-01-01T00:00:00Z", "", 503)
 	command("", "docker", "compose", "-f", "compose.yaml", "up", "--wait", "--wait-timeout", "40", "postgres")
 	if got := a.request(t, "GET", "/users/shared/rules", "", 200); strings.Count(got, `"rule_id"`) != 10 {
 		t.Fatal("rules lost on database restart")

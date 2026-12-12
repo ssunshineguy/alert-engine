@@ -38,7 +38,7 @@ type Tick struct {
 
 // Alert separates event time from the detection time used by the alerts cursor.
 type Alert struct {
-	ID, RuleID, Symbol      string
+	RuleID, Symbol          string
 	TriggeredAt, DetectedAt time.Time
 	Price                   decimal.Decimal
 }

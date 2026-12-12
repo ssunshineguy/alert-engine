@@ -16,9 +16,8 @@ const notice = byId('notice');
 let page;
 
 mountMarketAnimation(signin);
-byId('alerts').hidden = !calculations;
 if (!calculations) {
-    document.querySelector('.ae-lead').textContent = 'Create and manage trading rules for one or more instruments.';
+    document.querySelector('.ae-lead').textContent = 'Create trading rules and review live price alerts.';
 }
 
 function busy(pending) {
@@ -109,7 +108,7 @@ async function showRules(view, api) {
     try {
         const { rules } = await api.rules();
         message.textContent = rules.length
-            ? (calculations ? 'A rule can fire again after its condition becomes false.' : 'Rules are saved. Backtests and live alerts are not available yet.')
+            ? (calculations ? 'A rule can fire again after its condition becomes false.' : 'Live alerts are available for price rules. Backtests are not available yet.')
             : 'No active rules. Choose New rule to set up your first alert.';
         if (rules.length) view.append(ruleList(rules, api, view));
     } catch (error) {
