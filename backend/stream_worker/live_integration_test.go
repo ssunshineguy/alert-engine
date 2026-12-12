@@ -53,6 +53,8 @@ func testLiveStream(t *testing.T, api workerAPI, address, passwordFile string, s
 		t.Fatal("worker role unavailable")
 	}
 
+	testBacklogRestart(t, ctx, api, store, sql)
+
 	// Public cases S01–S05 use three instruments with positive prices.
 	sql(`INSERT INTO alert_engine.t_user(login) VALUES ('s01'),('s02'),('s03'),('s04'),('s05');
  INSERT INTO alert_engine.t_rule(user_id,mode,name,symbols,condition)

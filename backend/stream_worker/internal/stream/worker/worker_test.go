@@ -28,7 +28,7 @@ func (s *testStore) Restore(_ context.Context, symbol string) (State, error) {
 	defer s.mu.Unlock()
 	return s.state[symbol], nil
 }
-func (s *testStore) Candles(context.Context, string) ([]candle.Bar, error) {
+func (s *testStore) Candles(context.Context, string, time.Time) ([]candle.Bar, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.rows, nil

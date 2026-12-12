@@ -15,13 +15,19 @@ import (
 	"alert-engine/backend/stream_worker/internal/stream/worker"
 )
 
+// Embed the candle book so checkpoints written before replay remain readable.
+type checkpoint struct {
+	candle.Book
+	Pending *worker.Backlog `json:"pending,omitempty"`
+}
+
 type stateRow struct {
 	Symbol  string          `json:"symbol"`
 	Tick    time.Time       `json:"tick_dt"`
 	Extra   int             `json:"tick_extra_ns"`
 	Price   string          `json:"price"`
 	Matches map[string]bool `json:"matches"`
-	Book    candle.Book     `json:"book"`
+	Book    checkpoint      `json:"book"`
 }
 
 // Restore loads the most recent committed state, or an empty state for a new symbol.
@@ -39,23 +45,27 @@ func (s Store) Restore(ctx context.Context, symbol string) (worker.State, error)
 		}
 		state.Timestamp = state.Timestamp.Add(time.Duration(extra)).UTC()
 		if raw != nil {
-			return json.Unmarshal(raw, &state.Book)
+			var saved checkpoint
+			if err := json.Unmarshal(raw, &saved); err != nil {
+				return err
+			}
+			state.Book, state.Pending = saved.Book, saved.Pending
 		}
 		return nil
 	})
 	return state, err
 }
 
-// Candles returns the retained bars in chronological order across all intervals.
-func (s Store) Candles(ctx context.Context, symbol string) ([]candle.Bar, error) {
+// Candles returns retained bars from since, or all intervals when since is zero.
+func (s Store) Candles(ctx context.Context, symbol string, since time.Time) ([]candle.Bar, error) {
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
 	var bars []candle.Bar
 	err := scan(ctx, s.Pool, "restore_stream_candles", `
- SELECT '1min',candle_dt,open::text,high::text,low::text,close::text,indicators FROM alert_engine.t_candle_stream_1m WHERE symbol=$1
- UNION ALL SELECT '5min',candle_dt,open::text,high::text,low::text,close::text,indicators FROM alert_engine.t_candle_stream_5m WHERE symbol=$1
- UNION ALL SELECT '1h',candle_dt,open::text,high::text,low::text,close::text,indicators FROM alert_engine.t_candle_stream_1h WHERE symbol=$1
- ORDER BY 2`, []any{symbol}, func(rows pgx.Rows) error {
+ SELECT '1min',candle_dt,open::text,high::text,low::text,close::text,indicators FROM alert_engine.t_candle_stream_1m WHERE symbol=$1 AND candle_dt >= $2
+ UNION ALL SELECT '5min',candle_dt,open::text,high::text,low::text,close::text,indicators FROM alert_engine.t_candle_stream_5m WHERE symbol=$1 AND candle_dt >= $2
+ UNION ALL SELECT '1h',candle_dt,open::text,high::text,low::text,close::text,indicators FROM alert_engine.t_candle_stream_1h WHERE symbol=$1 AND candle_dt >= $2
+ ORDER BY 2`, []any{symbol, since}, func(rows pgx.Rows) error {
 		var b candle.Bar
 		if err := rows.Scan(&b.Interval, &b.Start, &b.Open, &b.High, &b.Low, &b.Close, &b.Indicators); err != nil {
 			return err
@@ -119,7 +129,7 @@ func saveStates(ctx context.Context, tx pgx.Tx, updates []worker.Update) error {
 	var prune []boundary
 	for _, u := range updates {
 		v := u.State
-		state := stateRow{u.Symbol, v.Timestamp.UTC().Truncate(time.Microsecond), v.Timestamp.Nanosecond() % 1000, v.Price.String(), v.Matches, v.Book}
+		state := stateRow{u.Symbol, v.Timestamp.UTC().Truncate(time.Microsecond), v.Timestamp.Nanosecond() % 1000, v.Price.String(), v.Matches, checkpoint{v.Book, v.Pending}}
 		if pos, exists := positions[u.Symbol]; exists {
 			states[pos] = state
 		} else {

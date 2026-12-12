@@ -4,6 +4,7 @@ package worker
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"maps"
 	"slices"
 	"strconv"
@@ -22,6 +23,7 @@ type State struct {
 	Price     decimal.Decimal
 	Matches   map[string]bool
 	Book      candle.Book
+	Pending   *Backlog
 }
 
 type Rule struct {
@@ -40,7 +42,7 @@ type Update struct {
 
 type Store interface {
 	Restore(context.Context, string) (State, error)
-	Candles(context.Context, string) ([]candle.Bar, error)
+	Candles(context.Context, string, time.Time) ([]candle.Bar, error)
 	Save(context.Context, []Update) error
 }
 
@@ -75,7 +77,6 @@ type instrument struct {
 	plan       *ruleset
 	reset      map[string]bool
 	reevaluate bool
-	retryAt    time.Time
 }
 
 type tick struct {
@@ -83,12 +84,33 @@ type tick struct {
 	pos int
 }
 
+func (s *instrument) usePlan(plan *ruleset) bool {
+	changed := s.plan != plan
+	if changed {
+		s.plan = plan
+		if s.Pending != nil {
+			s.syncStarts()
+		}
+		s.reevaluate = true
+		s.Matches = maps.Clone(s.Matches)
+		if s.Matches == nil {
+			s.Matches = make(map[string]bool)
+		}
+		for id := range s.Matches {
+			if plan.rules[id] == nil {
+				delete(s.Matches, id)
+			}
+		}
+	}
+	return changed
+}
+
 // apply forks a tentative state. Only the owner of the symbol may publish it.
 func (s *instrument) apply(ctx context.Context, w *Worker, plan *ruleset, ticks []tick) (instrument, Update, error) {
 	first := ticks[0]
 	next := *s
 	u := Update{Symbol: first.Symbol}
-	if s.plan == nil {
+	if s.plan == nil && s.Timestamp.IsZero() {
 		state, err := w.store.Restore(ctx, u.Symbol)
 		if err != nil {
 			return next, u, err
@@ -106,36 +128,59 @@ func (s *instrument) apply(ctx context.Context, w *Worker, plan *ruleset, ticks 
 		stamp = t.Timestamp
 	}
 	next.Book = next.Book.Snapshot()
-	changed := next.plan != plan
-	if changed {
-		next.plan = plan
-		next.reevaluate = true
-		next.Matches = maps.Clone(next.Matches)
-		if next.Matches == nil {
-			next.Matches = make(map[string]bool)
-		}
-		for id := range next.Matches {
-			if plan.rules[id] == nil {
-				delete(next.Matches, id)
-			}
-		}
-	}
-	if err := w.prepare(ctx, &next, &u, first.Tick, changed); err != nil {
-		return next, u, err
-	}
+	changed := next.usePlan(plan)
 	u.Prune = next.Timestamp.IsZero() || !next.Timestamp.UTC().Truncate(24*time.Hour).Equal(stamp.UTC().Truncate(24*time.Hour))
-	writable := changed
-	for _, t := range ticks {
-		if err := ctx.Err(); err != nil {
+	if next.Pending != nil && (changed || !first.Timestamp.Before(next.Pending.RetryAt) || len(next.Pending.Ticks)+len(ticks) > maxDeferred) {
+		if err := w.resume(ctx, &next, &u); err != nil {
 			return next, u, err
 		}
+		if next.Pending != nil {
+			retry := *next.Pending
+			retry.RetryAt = nextMinute(first.Timestamp)
+			next.Pending = &retry
+		}
+	}
+	if next.Pending == nil {
+		if err := w.prepare(ctx, &next, &u, first.Tick, changed); err != nil {
+			if !errors.Is(err, errHistory) {
+				return next, u, err
+			}
+			next.Pending = &Backlog{From: next.Timestamp, Price: next.Price, RetryAt: nextMinute(first.Timestamp)}
+			next.syncStarts()
+			stream.Logger(ctx).Warn("Deferring indicator checks until history recovers")
+		}
+	}
+	if next.Pending != nil {
+		if first.ReceivedAt.IsZero() {
+			return next, u, errHistory
+		}
+		if err := next.buffer(ticks); err != nil {
+			return next, u, err
+		}
+	}
+	if err := next.evaluate(ctx, w, &u, ticks, changed, nil); err != nil {
+		return next, u, err
+	}
+	next.Timestamp = stamp
+	u.State = next.State
+	return next, u, nil
+}
+
+func (next *instrument) evaluate(ctx context.Context, w *Worker, u *Update, ticks []tick, writable bool, replay *Backlog) error {
+	for _, t := range ticks {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		before := condition.Observation{Price: next.Price, Indicators: next.Book.Values()}
-		closed := next.Book.Tick(t.Timestamp, t.Price)
+		var closed []candle.Bar
+		if next.Pending == nil {
+			closed = next.Book.Tick(t.Timestamp, t.Price)
+		}
 		u.Bars = append(u.Bars, closed...)
 		now := condition.Observation{Price: t.Price, Indicators: next.Book.Values()}
 		candidates := make(map[string]bool)
 		if next.reevaluate {
-			for id := range plan.rules {
+			for id := range next.plan.rules {
 				candidates[id] = true
 			}
 			next.reevaluate = false
@@ -143,9 +188,9 @@ func (s *instrument) apply(ctx context.Context, w *Worker, plan *ruleset, ticks 
 			maps.Copy(candidates, next.reset)
 			visit := func(id string) { candidates[id] = true }
 			if len(closed) == 0 {
-				plan.index.PriceCandidates(before.Price, now.Price, visit)
+				next.plan.index.PriceCandidates(before.Price, now.Price, visit)
 			} else {
-				plan.index.Candidates(before, now, visit)
+				next.plan.index.Candidates(before, now, visit)
 			}
 		}
 		next.reset = nil
@@ -158,7 +203,16 @@ func (s *instrument) apply(ctx context.Context, w *Worker, plan *ruleset, ticks 
 			return false
 		}
 		for id := range candidates {
-			rule := plan.rules[id]
+			rule := next.plan.rules[id]
+			if rule == nil || (next.Pending != nil && len(rule.Indicators()) > 0) {
+				continue
+			}
+			if replay != nil {
+				start, ok := replay.Starts[id]
+				if !ok || t.pos < start {
+					continue
+				}
+			}
 			wasTrue, seen := next.Matches[id]
 			var previous *condition.Observation
 			if seen {
@@ -174,10 +228,6 @@ func (s *instrument) apply(ctx context.Context, w *Worker, plan *ruleset, ticks 
 			if seen && match == wasTrue {
 				continue
 			}
-			// A temporary gap in data is not evidence that a true indicator rule rearmed.
-			if wasTrue && !match && !next.retryAt.IsZero() && !rule.NeedsPrevious() && len(rule.Indicators()) > 0 {
-				continue
-			}
 			if !writable {
 				next.Matches = maps.Clone(next.Matches)
 				writable = true
@@ -190,9 +240,7 @@ func (s *instrument) apply(ctx context.Context, w *Worker, plan *ruleset, ticks 
 		}
 		next.Price = t.Price
 	}
-	next.Timestamp = stamp
-	u.State = next.State
-	return next, u, nil
+	return nil
 }
 
 func values(rule *condition.Condition, obs condition.Observation) map[string]json.Number {
@@ -223,50 +271,54 @@ func values(rule *condition.Condition, obs condition.Observation) map[string]jso
 func (w *Worker) prepare(ctx context.Context, s *instrument, u *Update, first stream.Tick, changed bool) error {
 	minute := first.Timestamp.UTC().Truncate(time.Minute)
 	gap := len(s.plan.indicators) != 0 && !first.ReceivedAt.IsZero() && !s.Timestamp.IsZero() && minute.Sub(s.Timestamp.Truncate(time.Minute)) > time.Minute
-	retry := !s.retryAt.IsZero() && !minute.Before(s.retryAt)
-	if !changed && !gap && !retry {
+	if !changed && !gap {
 		return nil
 	}
 	original := s.Book
 	added := s.Book.Configure(s.plan.indicators)
 	if !added && !gap {
-		s.retryAt = time.Time{}
 		return nil
 	}
-	var bars []candle.Bar
-	if added && !s.Timestamp.IsZero() {
+	var local []candle.Bar
+	live := w.history != nil && !strings.HasPrefix(u.Symbol, "EVAL:")
+	if live || !s.Timestamp.IsZero() {
 		if err := w.flush(ctx, nil); err != nil {
 			return err
 		}
-		rows, err := w.store.Candles(ctx, u.Symbol)
+		var since time.Time
+		if !added {
+			since = s.Timestamp.UTC().Truncate(time.Minute)
+		}
+		rows, err := w.store.Candles(ctx, u.Symbol, since)
 		if err != nil {
 			return err
 		}
-		bars = rows
+		local = rows
+	}
+	var bars []candle.Bar
+	if added {
+		for _, b := range local {
+			if b.Start.Before(historyEnd(s, b.Interval, minute)) {
+				bars = append(bars, b)
+			}
+		}
 	}
 	var missing []candle.Bar
-	if w.history != nil && !strings.HasPrefix(u.Symbol, "EVAL:") {
-		history, gapBars, err := w.load(ctx, s, u.Symbol, minute, added, gap)
+	if live {
+		history, gapBars, err := w.load(ctx, s, u.Symbol, minute, added, gap, local)
 		if err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			// Keep independent price rules active. A gap invalidates the rolling windows.
 			s.Book = original
-			if gap {
-				s.Book.Configure(nil)
-				s.reevaluate = true
-			}
-			if len(s.plan.indicators) > 0 {
-				s.retryAt = minute.Add(time.Minute)
-			}
-			stream.Logger(ctx).Warn("Stream history unavailable")
-			return nil
+			return errors.Join(errHistory, err)
+		}
+		if len(gapBars) > 0 && s.Timestamp.IsZero() {
+			bars = slices.DeleteFunc(bars, func(b candle.Bar) bool { return b.Interval == "1min" && !b.Start.Before(gapBars[0].Start) })
 		}
 		bars = warmHistory(bars, history)
 		missing = gapBars
 	}
-	s.retryAt = time.Time{}
 	u.Bars = append(u.Bars, s.Book.Seed(bars)...)
 	for _, bar := range missing {
 		// Rebuild all three intervals from the same real minute, without replaying price alerts.
@@ -311,7 +363,7 @@ func warmHistory(local, remote []candle.Bar) []candle.Bar {
 	return merged
 }
 
-func (w *Worker) load(ctx context.Context, s *instrument, symbol string, minute time.Time, added, gap bool) ([]candle.Bar, []candle.Bar, error) {
+func (w *Worker) load(ctx context.Context, s *instrument, symbol string, minute time.Time, added, gap bool, local []candle.Bar) ([]candle.Bar, []candle.Bar, error) {
 	select {
 	case w.warmers <- struct{}{}:
 		defer func() { <-w.warmers }()
@@ -321,6 +373,7 @@ func (w *Worker) load(ctx context.Context, s *instrument, symbol string, minute 
 	var bars, missing []candle.Bar
 	if added {
 		sizes := make(map[string]int)
+		needed := make(map[string]int)
 		for _, ind := range s.plan.indicators {
 			interval := ind.Params["interval"]
 			// Recursive averages need more history than their minimum period.
@@ -330,7 +383,15 @@ func (w *Worker) load(ctx context.Context, s *instrument, symbol string, minute 
 				signal, _ := strconv.Atoi(ind.Params["signal_period"])
 				period = slow + signal
 			}
-			sizes[interval] = min(5000, max(sizes[interval], 100, period*16))
+			window := min(5000, max(100, period*16))
+			sizes[interval] = max(sizes[interval], window)
+			switch ind.Name {
+			case "sma", "bbands":
+				window = period
+			case "roc":
+				window = period + 1
+			}
+			needed[interval] = max(needed[interval], window)
 		}
 		// Include elapsed minutes of an in-progress five-minute or hourly
 		// bucket. Its open and extremes may predate the first live tick.
@@ -341,16 +402,20 @@ func (w *Worker) load(ctx context.Context, s *instrument, symbol string, minute 
 			}
 			if partial > 0 {
 				sizes["1min"] = max(sizes["1min"], partial)
+				needed["1min"] += partial
 			}
 		}
 		for interval, size := range sizes {
-			until := minute.Truncate(candle.Duration(interval))
-			if open, ok := s.Book.Open[interval]; ok && open.Start.Before(until) {
-				until = open.Start
-			}
-			rows, err := w.history.Load(ctx, symbol, interval, until, size)
-			if err != nil {
-				return nil, nil, err
+			until := historyEnd(s, interval, minute)
+			rows, ok := contiguous(local, interval, until, needed[interval])
+			if !ok {
+				var err error
+				rows, err = w.history.Load(ctx, symbol, interval, until, size)
+				if err != nil {
+					return nil, nil, err
+				}
+			} else if interval != "1min" || partial == 0 {
+				continue
 			}
 			if interval == "1min" && partial > 0 {
 				from := minute.Add(-time.Duration(partial) * time.Minute)
@@ -365,6 +430,9 @@ func (w *Worker) load(ctx context.Context, s *instrument, symbol string, minute 
 	}
 	if gap {
 		size := min(5000, int(minute.Sub(s.Timestamp.Truncate(time.Minute))/time.Minute))
+		if rows, ok := contiguous(local, "1min", minute, size-1); ok {
+			return bars, rows, nil
+		}
 		rows, err := w.history.Load(ctx, symbol, "1min", minute, size)
 		if err != nil {
 			return nil, nil, err
