@@ -3,6 +3,7 @@ package stream
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -29,9 +30,6 @@ func (e OrderError) Unwrap() error { return ErrOrder }
 // ErrInvalid identifies input that cannot be represented in storage.
 var ErrInvalid = errors.New("invalid tick")
 
-// ErrCorrection marks a closed candle update that cannot trigger a live price rule.
-var ErrCorrection = errors.New("quote belongs to a closed market minute")
-
 // Tick preserves the provider timestamp for ordering and sets ReceivedAt only for WebSocket quotes.
 type Tick struct {
 	Symbol     string
@@ -44,6 +42,7 @@ type Tick struct {
 type Alert struct {
 	RuleID, Symbol          string
 	TriggeredAt, DetectedAt time.Time
+	Indicators              map[string]json.Number
 	Price                   decimal.Decimal
 }
 

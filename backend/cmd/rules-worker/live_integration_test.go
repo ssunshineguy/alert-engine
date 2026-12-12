@@ -100,7 +100,14 @@ func testLiveStream(t *testing.T, api workerAPI, address, passwordFile string, s
 		<-ctx.Done()
 	}))
 	defer provider.Close()
-	engine := worker.Worker{Store: store, Now: func() time.Time { return detectedAt }}
+	loader := repository.NewLoader(store)
+	engine := worker.New(ctx, store, nil, func() time.Time { return detectedAt })
+	defer engine.Close()
+	engine.Sync = loader.Sync
+	listener, finish := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() { defer close(done); loader.Run(listener, engine.Reload) }()
+	defer func() { finish(); <-done }()
 	handler, err := controller.New(engine, slog.Default())
 	if err != nil {
 		t.Fatal(err)
@@ -116,22 +123,43 @@ func testLiveStream(t *testing.T, api workerAPI, address, passwordFile string, s
 		URL: "ws" + strings.TrimPrefix(provider.URL, "http"), Key: rand.Text(),
 		Now: func() time.Time { return receivedAt },
 	}
-	var received, corrections int
-	err = client.Run(ctx, store.Symbols, func(ctx context.Context, ticks []stream.Tick) error {
-		if err := engine.Process(ctx, ticks); err != nil {
-			if errors.Is(err, stream.ErrCorrection) {
-				corrections++
-			}
+	feedCtx, stop := context.WithCancel(ctx)
+	defer stop()
+	var received int
+	err = client.Run(feedCtx, engine.Symbols, func(ctx context.Context, ticks []stream.Tick) error {
+		if err := engine.Live(ctx, ticks); err != nil {
 			return err
 		}
 		received += len(ticks)
-		if received == 6 {
-			cancel()
+		if received == 7 {
+			stop()
 		}
 		return nil
 	})
-	if !errors.Is(err, context.Canceled) || received != 6 || corrections != 1 {
-		t.Fatalf("expected six committed quotes and one correction, got %d and %d: %v", received, corrections, err)
+	if !errors.Is(err, context.Canceled) || received != 7 {
+		t.Fatalf("expected six quotes and one correction, got %d: %v", received, err)
+	}
+	wait, finishWait := context.WithTimeout(ctx, 3*time.Second)
+	defer finishWait()
+	poll := time.NewTicker(20 * time.Millisecond)
+	defer poll.Stop()
+	for {
+		var committed int
+		err := pool.QueryRow(wait, `SELECT count(DISTINCT a.symbol)
+ FROM alert_engine.t_alert a JOIN alert_engine.t_rule r ON r.id=a.rule_id
+ JOIN alert_engine.t_stream_state s ON s.symbol=a.symbol
+ WHERE r.name IN ('s01','s04','s05') AND s.price=10`).Scan(&committed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if committed == len(symbols) {
+			break
+		}
+		select {
+		case <-poll.C:
+		case <-wait.Done():
+			t.Fatalf("committed WebSocket alerts for %d of %d symbols: %v", committed, len(symbols), wait.Err())
+		}
 	}
 	since := time.Unix(0, 0)
 	first := func(symbol string) testTick { return testTick{symbol, "0.10000000000000001", receivedAt} }

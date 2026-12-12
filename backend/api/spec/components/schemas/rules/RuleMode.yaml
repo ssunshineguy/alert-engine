@@ -3,7 +3,9 @@ type: string
 enum: [stream, daily, news]
 description: |
   Evaluate on each tick (stream) or on closed daily candles (daily).
-  News mode checks press releases every 10 minutes and is inferred from {news: {}}.
-  Both price modes support prices and constants. Only daily accepts 1day
-  indicators and fundamental fields. EVAL: symbols require stream. Price-only rules default
-  to stream. Fields and 1day indicators imply daily. Lists include the resolved mode.
+  Both price modes accept prices and constants. Intraday indicators use
+  closed 1min, 5min or 1h candles and imply stream. Fundamental fields and
+  1day indicators imply daily. Price-only rules default to stream.
+  EVAL: symbols require stream. A standalone {"news": {}} selects news
+  mode, which checks press releases every 10 minutes.
+  Lists include the resolved mode.

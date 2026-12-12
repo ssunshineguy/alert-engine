@@ -26,7 +26,8 @@ BEGIN
             'alert_engine.t_rule', 'alert_engine.t_daily_candle', 'alert_engine.t_access_test',
             'alert_engine.t_alert', 'alert_engine.t_daily_state', 'alert_engine.t_market_budget',
             'alert_engine.t_news', 'alert_engine.t_news_alert', 'alert_engine.t_news_instrument',
-            'alert_engine.t_news_state', 'alert_engine.t_fundamental'
+            'alert_engine.t_news_state', 'alert_engine.t_fundamental',
+            'alert_engine.t_candle_stream_1m', 'alert_engine.t_candle_stream_5m', 'alert_engine.t_candle_stream_1h'
         ] LOOP
             FOREACH action IN ARRAY ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE'] LOOP
                 ASSERT has_table_privilege(service, app_table, action),

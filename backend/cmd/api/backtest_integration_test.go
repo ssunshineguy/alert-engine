@@ -100,7 +100,9 @@ func testBacktest(t *testing.T, a testAPI, sql func(string) string) {
 		t.Fatal("field backtest changed live state")
 	}
 	const price = `{"left":{"price":{}},"op":"gt","right":{"value":10}}`
+	const intraday = `{"left":{"indicator":{"name":"sma","interval":"5min"}},"op":"gt","right":{"value":10}}`
 	a.request(t, "GET", create(`["EVAL:A"]`, price)+"30", "", 400)
+	a.request(t, "GET", create(`["X/USD"]`, intraday)+"30", "", 400)
 	a.request(t, "GET", create(`["MISSING/USD"]`, price)+"30", "", 503)
 
 	sql(`INSERT INTO alert_engine.t_daily_candle(symbol,date,open,high,low,close)

@@ -6,6 +6,7 @@ CREATE TABLE alert_engine.t_stream_state (
     tick_extra_ns smallint NOT NULL,
     price numeric NOT NULL,
     matches jsonb DEFAULT '{}'::jsonb NOT NULL,
+    book jsonb,
     CONSTRAINT ck_stream_state_matches CHECK ((jsonb_typeof(matches) = 'object'::text)),
     CONSTRAINT ck_stream_state_symbol CHECK ((symbol ~ '[^[:space:]]'::text)),
     CONSTRAINT ck_stream_state_tick_extra_ns CHECK (((tick_extra_ns >= 0) AND (tick_extra_ns <= 999)))

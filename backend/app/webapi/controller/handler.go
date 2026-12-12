@@ -120,7 +120,7 @@ func (h handler) CreateRule(ctx context.Context, req *api.RuleCreate, p api.Crea
 		}
 	case "stream":
 		if _, err := condition.Compile(raw); err != nil {
-			return reject("Realtime (stream) rules do not support intraday indicators. Use prices or numbers.")
+			return reject(err.Error())
 		}
 	}
 	id, err := h.store.CreateRule(ctx, string(p.UserID), webapi.Rule{

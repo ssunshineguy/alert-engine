@@ -11,8 +11,9 @@ get:
   description: |
     Return this user's saved firings with `detected_at >= since`, oldest
     detection first. An event may have happened earlier than the filter time.
-    News alerts include news_id, title and source in values. The first matching symbol is shown.
+    Stream alerts include the tick price and observed indicators in values.
     Daily alerts include the close price and observed indicators and fields in values.
+    News alerts include news_id, title and source in values. The first matching symbol is shown.
     The result includes committed evaluation ticks. A user with no matching
     alerts receives an empty array.
   responses:

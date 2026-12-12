@@ -9,6 +9,7 @@ require (
 	github.com/ogen-go/ogen v1.27.0
 	github.com/pressly/goose/v3 v3.30.1
 	github.com/shopspring/decimal v1.6.0
+	github.com/tidwall/btree v1.8.2
 	golang.org/x/net v0.63.0
 )
 

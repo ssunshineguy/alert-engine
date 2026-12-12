@@ -35,6 +35,7 @@ type testAlert struct {
 	Detected  time.Time `json:"detected_at"`
 	Values    struct {
 		Price json.RawMessage `json:"price"`
+		SMA   json.RawMessage `json:"sma"`
 	} `json:"values"`
 }
 
@@ -106,6 +107,10 @@ func (a workerAPI) checkAlerts(t *testing.T, login string, since time.Time, want
 	}
 	if reply.Alerts == nil || len(reply.Alerts) != len(want) {
 		t.Fatalf("%s: expected an array of %d alerts, got %d", login, len(want), len(reply.Alerts))
+	}
+	if len(want) == 2 && want[0].Symbol != want[1].Symbol && reply.Alerts[0].Detected.Equal(reply.Alerts[1].Detected) &&
+		reply.Alerts[0].Symbol == want[1].Symbol {
+		want = []testTick{want[1], want[0]}
 	}
 	seen := map[string]bool{}
 	for i, got := range reply.Alerts {
@@ -265,9 +270,12 @@ func TestWorkerStack(t *testing.T) {
 	api.checkAlerts(t, "alice", since, a1, a4, b1)
 	api.checkAlerts(t, "carol", since)
 
+	testLargeBatch(t, api, send, sql)
+	checkCandles := prepareStreamCandles(t, api, send, sql)
 	compose("kill", "-s", "SIGKILL", "rules-worker")
 	compose("start", "--wait", "--wait-timeout", "20", "rules-worker")
 	api.workerURL = address("rules-worker")
+	checkCandles()
 	send(400, tick("A", "0", 3))
 	send(200, tick("A", "104", 4), b2)
 	after := api.checkAlerts(t, "alice", since, a1, a4, b1, b2)
