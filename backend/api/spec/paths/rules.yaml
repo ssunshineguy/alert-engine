@@ -13,15 +13,13 @@ post:
     for the editor. A valid symbol or indicator can be used without a catalog entry.
 
     Set mode to daily for closed candles or stream for realtime ticks.
-    Explicit modes require executable conditions. Both accept price and
-    numbers. Only daily accepts 1day indicators. EVAL: symbols are stream-only.
-    If mode is omitted, the engine infers it and also permits saving
-    intraday indicators, fields and news without live evaluation.
+    Omit mode to infer it from the condition. Both modes accept prices and
+    numbers. A 1day indicator selects daily. Price-only rules default to
+    stream. EVAL: symbols require stream.
 
     Use `all` for AND, `any` for OR, or a comparison with a left and a
-    right operand. Both sides accept constants, prices, indicators and fields.
-    The examples cover a daily backtest, multiple symbols, live ticks,
-    earnings data and news.
+    right operand. Intraday indicators, fields and news return HTTP 400
+    even in nested groups. The same checks apply with or without mode.
   requestBody:
     required: true
     content:
@@ -85,21 +83,6 @@ post:
                 left: {price: {}}
                 op: crosses_above
                 right: {value: 1.085}
-          earnings:
-            summary: Compare two fields in the latest earnings report
-            value:
-              name: Reported EPS beats estimates
-              symbols: [AAPL, MSFT]
-              condition:
-                left: {field: earnings.earnings.0.eps_actual}
-                op: gt
-                right: {field: earnings.earnings.0.eps_estimate}
-          news:
-            summary: Save a news condition without live evaluation
-            value:
-              name: Fresh AAPL news
-              symbols: [AAPL]
-              condition: {news: {}}
   responses:
     '201':
       description: The saved rule identifier.

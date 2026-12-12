@@ -19,6 +19,8 @@ func TestMetricOutputOptions(t *testing.T) {
 	}{
 		{"macd", []string{"macd", "macd_signal", "macd_hist"}},
 		{"bbands", []string{"upper_band", "middle_band", "lower_band"}},
+		{"stoch", []string{"slow_k", "slow_d"}},
+		{"stochrsi", []string{"k", "d"}},
 	} {
 		params, err := metricParameters(tc.code, []byte(`{"time_period":{"type":"int"},"output":{"type":"string","default":"unknown"}}`))
 		if err != nil {
@@ -30,7 +32,7 @@ func TestMetricOutputOptions(t *testing.T) {
 			t.Errorf("%s unexpected editor controls: %+v", tc.code, params)
 		}
 	}
-	for _, code := range []string{"price", "rsi", "stoch"} {
+	for _, code := range []string{"price", "rsi", "maxindex"} {
 		params, err := metricParameters(code, []byte(`{}`))
 		if _, ok := params["output"]; err != nil || ok {
 			t.Errorf("%s must not receive a synthetic output selector: %v, %v", code, params, err)
@@ -47,6 +49,9 @@ func TestCreateRuleRejectsUnknownOutputBeforeStorage(t *testing.T) {
 		{"macd", "1day", `"middle_band"`, "macd_signal"},
 		{"bbands", "1min", `"macd_hist"`, "upper_band"},
 		{"sma", "1day", `"rsi"`, "sma"},
+		{"stoch", "1day", `"not_a_line"`, "slow_k"},
+		{"stochrsi", "1day", `"fast_k"`, "k, d"},
+		{"maxindex", "1day", `"maxindex"`, "maxidx"},
 		{"macd", "1h", `true`, "string"},
 		{"bbands", "1day", `""`, "string"},
 		{"bbands", "1day", `1`, "string"},

@@ -1,7 +1,7 @@
 title: NewsCondition
 description: |
-  A fresh news item for the current symbol. Rules with news can be saved
-  when mode is omitted but cannot produce alerts or run backtests yet.
+  A fresh news item for the current symbol. Creating rules with news
+  returns HTTP 400 until news evaluation is supported.
 type: object
 additionalProperties: false
 required: [news]

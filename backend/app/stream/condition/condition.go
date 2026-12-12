@@ -52,10 +52,7 @@ func ResolveMode(raw []byte, requested string) (string, error) {
 	}
 	if p.required != "" {
 		if requested != "" && requested != p.required {
-			if p.required == "daily" {
-				return "", errors.New("mode must be daily for 1day indicators, fields and news")
-			}
-			return "", errors.New("mode must be stream for intraday indicators")
+			return "", errors.New("stream mode accepts prices and numbers. The daily mode also accepts 1day indicators. Intraday indicators, fields and news are unsupported")
 		}
 		return p.required, nil
 	}

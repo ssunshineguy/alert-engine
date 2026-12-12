@@ -34,9 +34,9 @@ func TestResolveMode(t *testing.T) {
 		{`{"any":[` + intradayRule + `,` + strings.Replace(intradayRule, "5min", "1h", 1) + `]}`, "", "stream", ""},
 		{priceRule, "manual", "", "mode"},
 		{dailyRule, "stream", "", "daily"},
-		{fieldRule, "stream", "", "daily"},
-		{newsRule, "stream", "", "daily"},
-		{intradayRule, "daily", "", "stream"},
+		{fieldRule, "stream", "", "fields"},
+		{newsRule, "stream", "", "news"},
+		{intradayRule, "daily", "", "Intraday indicators"},
 		{`{"any":[` + intradayRule + `,{"all":[` + priceRule + `,` + dailyRule + `]}]}`, "stream", "", "mix"},
 		{`{"all":[` + fieldRule + `,` + intradayRule + `]}`, "", "", "mix"},
 		{`{"all":[` + intradayRule + `,` + newsRule + `]}`, "", "", "mix"},
@@ -91,12 +91,14 @@ func TestIndicatorOutputKeys(t *testing.T) {
 		{"left":{"indicator":{"name":"bbands","interval":"1day","output":"upper_band","time_period":14}},
 		 "op":"gt","right":{"indicator":{"name":"macd","interval":"1day"}}},
 		{"left":{"indicator":{"name":"macd","interval":"1day","output":"macd"}},
-		 "op":"gt","right":{"indicator":{"name":"stoch","interval":"1day","output":"slow_k"}}}]}`
+		 "op":"gt","right":{"indicator":{"name":"stoch","interval":"1day","output":"slow_k"}}},
+		{"left":{"indicator":{"name":"maxindex","interval":"1day"}},
+		 "op":"gt","right":{"indicator":{"name":"maxindex","interval":"1day","output":"maxidx"}}}]}`
 	rule, err := CompileDaily([]byte(raw))
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"bbands?output=upper_band&time_period=14", "bbands?output=middle_band&time_period=14", "macd?output=macd", "stoch?output=slow_k"}
+	want := []string{"bbands?output=upper_band&time_period=14", "bbands?output=middle_band&time_period=14", "macd?output=macd", "stoch?output=slow_k", "maxindex?output=maxidx"}
 	got := rule.Indicators()
 	if len(got) != len(want) {
 		t.Fatalf("want %d distinct series, got %v", len(want), got)
@@ -109,14 +111,11 @@ func TestIndicatorOutputKeys(t *testing.T) {
 }
 
 func TestIndicatorOutputValidation(t *testing.T) {
-	for _, name := range []string{"sma", "ema", "rsi", "roc", "macd", "bbands", "stoch"} {
+	for _, name := range []string{"sma", "ema", "rsi", "roc", "macd", "bbands", "stoch", "stochf", "stochrsi", "maxindex", "atr"} {
 		raw := func(output string) []byte {
 			return []byte(`{"left":{"value":0},"op":"gt","right":{"indicator":{"name":"` + name + `","interval":"1day","output":` + output + `}}}`)
 		}
-		bad := []string{`""`, `" "`, `"datetime"`, `null`, `0`, `true`, `[]`, `{}`}
-		if name != "stoch" {
-			bad = append(bad, `"unknown"`)
-		}
+		bad := []string{`""`, `" "`, `"datetime"`, `null`, `0`, `true`, `[]`, `{}`, `"unknown"`}
 		for _, output := range bad {
 			if _, err := ResolveMode(raw(output), ""); err == nil || !strings.Contains(err.Error(), "indicator.output") {
 				t.Errorf("creating %s with output %s: %v", name, output, err)

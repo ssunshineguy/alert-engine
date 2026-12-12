@@ -2,7 +2,7 @@ title: Condition
 type: object
 description: |
   Choose one shape. Nest `all` and `any` recursively to combine conditions.
-  Compare two operands or watch for fresh news about the current symbol.
+  Use comparisons for new rules. News conditions are unsupported.
 oneOf:
   - $ref: ./Comparison.yaml
   - $ref: ./AllCondition.yaml

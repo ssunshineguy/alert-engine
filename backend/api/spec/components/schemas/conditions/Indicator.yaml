@@ -4,9 +4,8 @@ description: |
   parameters alongside `name` and `interval`. Use `roc` for percentage change.
   Raw candle fields (open, high, low, close, volume) are not indicator names.
   Use the price operand for the daily close.
-  Unsupported intervals and invalid output names for known indicators return
-  HTTP 400 with a reason. For other indicators the engine checks the
-  selected line when it reads the provider response.
+  Creating a rule with an intraday interval or an invalid output name
+  returns HTTP 400 with a reason.
 type: object
 additionalProperties: true
 required: [name, interval]
@@ -20,7 +19,7 @@ properties:
   interval:
     type: string
     enum: [1day, 1min, 5min, 1h]
-    description: Use 1day for daily rules or 1min, 5min and 1h for the stream.
+    description: Only 1day is currently supported when creating rules.
     example: 1day
   output:
     type: string
@@ -28,8 +27,9 @@ properties:
     description: |
       Select a line by its name in the market data response. For macd use
       macd (default), macd_signal or macd_hist. For bbands use upper_band
-      (default), middle_band or lower_band. For sma, ema, rsi and roc,
-      omit output or use the indicator name.
+      (default), middle_band or lower_band. For stoch use slow_k (default)
+      or slow_d. See GET /metrics?mode=daily for available lines and defaults.
+      For a single line, omit output or supply the response field name.
     example: macd_signal
   time_period:
     type: integer
