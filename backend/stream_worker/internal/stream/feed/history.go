@@ -65,7 +65,7 @@ func (h History) Load(ctx context.Context, symbol, interval string, before time.
 	}
 	bars, err := loadBars(req, symbol, interval, boundary, size)
 	if errors.Is(err, marketdata.ErrLimit) {
-		return nil, errors.Join(err, marketdata.Block(context.WithoutCancel(ctx), h.DB))
+		return nil, errors.Join(err, marketdata.Block(ctx, h.DB))
 	}
 	if errors.Is(err, errOffsetHour) {
 		// Some exchanges start hourly candles at :30. Rebuild them on the worker's UTC boundaries.

@@ -137,7 +137,7 @@ func (m market) fetchSnapshot(ctx context.Context, db marketdata.Database, symbo
 	}
 	if res.StatusCode == http.StatusTooManyRequests {
 		// Share the limit even when the requesting client has disconnected.
-		blocked := marketdata.Block(context.WithoutCancel(ctx), db)
+		blocked := marketdata.Block(ctx, db)
 		return nil, errors.Join(marketdata.ErrLimit, blocked, res.Body.Close())
 	}
 	const maxBody = 8 << 20
@@ -148,7 +148,7 @@ func (m market) fetchSnapshot(ctx context.Context, db marketdata.Database, symbo
 	}
 	data, err := decodeSnapshot(raw, res.StatusCode, symbol)
 	if errors.Is(err, marketdata.ErrLimit) {
-		return nil, errors.Join(err, marketdata.Block(context.WithoutCancel(ctx), db))
+		return nil, errors.Join(err, marketdata.Block(ctx, db))
 	}
 	return data, err
 }

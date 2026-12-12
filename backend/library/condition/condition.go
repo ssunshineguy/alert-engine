@@ -266,7 +266,11 @@ func (c *Condition) MatchDaily(now Observation, previous *Observation) bool {
 	return c.match(now, previous, nil)
 }
 
-// MatchStream checks crossings led by an indicator only when its interval closes.
+func (o operand) advances(closed func(string) bool) bool {
+	return o.constant == nil && (o.interval == "" || closed != nil && closed(o.interval))
+}
+
+// MatchStream checks crossings when either operand advances on a tick or candle close.
 func (c *Condition) MatchStream(now Observation, previous *Observation, closed func(interval string) bool) bool {
 	return c.match(now, previous, closed)
 }
@@ -302,7 +306,7 @@ func (c *Condition) match(current Observation, previous *Observation, closed fun
 	case "lte":
 		return cmp <= 0
 	case "crosses_above", "crosses_below":
-		if previous == nil || c.left.interval != "" && (closed == nil || !closed(c.left.interval)) {
+		if previous == nil || !c.left.advances(closed) && !c.right.advances(closed) {
 			return false
 		}
 		before, ok := c.compare(*previous)

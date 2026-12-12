@@ -270,6 +270,7 @@ func TestWorkerStack(t *testing.T) {
 	api.checkAlerts(t, "alice", since, a1, a4, b1)
 	api.checkAlerts(t, "carol", since)
 
+	testMirroredCrossings(t, api, send)
 	testLargeBatch(t, api, send, sql)
 	checkCandles := prepareStreamCandles(t, api, send, sql)
 	compose("kill", "-s", "SIGKILL", "rules-worker")

@@ -125,6 +125,10 @@ func TestDailyRefresh(t *testing.T) {
 	}
 	defer pool.Close()
 	job := refresh{source: &provider{pool: pool, endpoint: srv.URL, client: srv.Client(), key: "fixture"}, log: slog.New(slog.NewJSONHandler(io.Discard, nil)), ny: newYork(t)}
+	rules, err := (store{conn, job.log}).dailyRules(ctx, false)
+	if err != nil || len(rules["BTC/USD"]) != 1 || len(rules["OFF"]) != 1 || rules["BTC/USD"][0].rule == nil || rules["BTC/USD"][0].rule != rules["OFF"][0].rule {
+		t.Fatalf("expected one compiled condition across both symbols: %v", err)
+	}
 	now := time.Date(2026, 12, 12, 0, 5, 0, 0, time.UTC)
 	cycle := func() {
 		if err := job.refreshRules(ctx, cfg, now, false); err != nil {

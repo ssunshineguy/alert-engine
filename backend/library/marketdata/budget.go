@@ -104,7 +104,8 @@ func Block(ctx context.Context, conn Database) error {
 	if blocked, ok := ctx.Value(batchKey{}).(*atomic.Bool); ok {
 		blocked.Store(true)
 	}
-	return Query(ctx, "block_market_requests", 0, func(ctx context.Context) (int64, error) {
+	// The provider limit survives client cancellation. Query sets a fresh five-second deadline.
+	return Query(context.WithoutCancel(ctx), "block_market_requests", 0, func(ctx context.Context) (int64, error) {
 		tag, err := conn.Exec(ctx, `INSERT INTO alert_engine.t_market_budget(id,minute_dt,used)
  VALUES(1,date_trunc('minute',clock_timestamp()),610)
  ON CONFLICT(id) DO UPDATE SET minute_dt=excluded.minute_dt,used=610`)

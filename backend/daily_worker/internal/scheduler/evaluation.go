@@ -168,6 +168,8 @@ func (s store) dailyRules(ctx context.Context, initialOnly bool) (map[string][]d
 			return 0, err
 		}
 		defer rows.Close()
+		// Only the compiled condition is shared. Each symbol keeps its own cursor and match.
+		compiled := make(map[string]*condition.Condition)
 		var count int64
 		for rows.Next() {
 			var r dailyRule
@@ -177,13 +179,21 @@ func (s store) dailyRules(ctx context.Context, initialOnly bool) (map[string][]d
 				return count, err
 			}
 			count++
-			r.rule, err = condition.CompileDaily(raw)
-			if err != nil {
-				if !errors.Is(err, condition.ErrUnsupported) {
-					s.log.Warn("invalid stored daily rule")
+			rule, seen := compiled[r.id]
+			if !seen {
+				rule, err = condition.CompileDaily(raw)
+				if err != nil {
+					if !errors.Is(err, condition.ErrUnsupported) {
+						s.log.Warn("invalid stored daily rule")
+					}
+					rule = nil
 				}
+				compiled[r.id] = rule
+			}
+			if rule == nil {
 				continue
 			}
+			r.rule = rule
 			result[symbol] = append(result[symbol], r)
 		}
 		return count, rows.Err()

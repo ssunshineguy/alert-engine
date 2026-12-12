@@ -191,6 +191,11 @@ func TestSharedMarketData(t *testing.T) {
 		if err := marketdata.Reserve(ctx, worker); err != nil || used() != 1 {
 			t.Fatalf("minute did not reset the shared budget: %v", err)
 		}
+		canceled, cancel := context.WithCancel(ctx)
+		cancel()
+		if err := marketdata.Block(canceled, api); err != nil || used() != 610 {
+			t.Fatalf("canceled caller failed to persist the market limit: %v", err)
+		}
 		return
 	}
 	t.Fatal("could not observe a single minute")

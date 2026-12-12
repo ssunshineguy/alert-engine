@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -225,7 +226,7 @@ func values(rule *condition.Condition, obs condition.Observation) map[string]jso
 // bar stays open until the next real tick so its crossing is still observable.
 func (w *Worker) prepare(ctx context.Context, s *instrument, u *Update, first stream.Tick, changed bool) error {
 	minute := first.Timestamp.UTC().Truncate(time.Minute)
-	gap := !first.ReceivedAt.IsZero() && !s.Timestamp.IsZero() && minute.Sub(s.Timestamp.Truncate(time.Minute)) > time.Minute
+	gap := len(s.plan.indicators) != 0 && !first.ReceivedAt.IsZero() && !s.Timestamp.IsZero() && minute.Sub(s.Timestamp.Truncate(time.Minute)) > time.Minute
 	retry := !s.retryAt.IsZero() && !minute.Before(s.retryAt)
 	if !changed && !gap && !retry {
 		return nil
@@ -266,7 +267,7 @@ func (w *Worker) prepare(ctx context.Context, s *instrument, u *Update, first st
 			stream.Logger(ctx).Warn("Stream history unavailable")
 			return nil
 		}
-		bars = append(bars, history...)
+		bars = warmHistory(bars, history)
 		missing = gapBars
 	}
 	s.retryAt = time.Time{}
@@ -283,6 +284,35 @@ func (w *Worker) prepare(ctx context.Context, s *instrument, u *Update, first st
 	}
 	s.reevaluate = true
 	return nil
+}
+
+// A price-only gap can leave partial local bars. Prefer provider closes for
+// these, but preserve bars that already contributed recorded indicator values.
+func warmHistory(local, remote []candle.Bar) []candle.Bar {
+	if len(local) == 0 {
+		return remote
+	}
+	if len(remote) == 0 {
+		return local
+	}
+	type key struct {
+		interval string
+		start    time.Time
+	}
+	positions := make(map[key]int, len(local))
+	for n, bar := range local {
+		positions[key{bar.Interval, bar.Start.UTC()}] = n
+	}
+	merged := slices.Clone(local)
+	for _, bar := range remote {
+		n, found := positions[key{bar.Interval, bar.Start.UTC()}]
+		if !found {
+			merged = append(merged, bar)
+		} else if len(merged[n].Indicators) == 0 {
+			merged[n] = bar
+		}
+	}
+	return merged
 }
 
 func (w *Worker) load(ctx context.Context, s *instrument, symbol string, minute time.Time, added, gap bool) ([]candle.Bar, []candle.Bar, error) {

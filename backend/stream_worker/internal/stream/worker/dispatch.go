@@ -30,9 +30,10 @@ type Worker struct {
 }
 
 type route struct {
-	plan  *ruleset
-	inbox chan job
-	done  chan struct{}
+	plan     *ruleset
+	inbox    chan job
+	draining chan struct{}
+	done     chan struct{}
 }
 
 type job struct {
@@ -75,6 +76,7 @@ func (w *Worker) Close() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	for _, r := range w.routes {
+		close(r.draining)
 		close(r.inbox)
 	}
 	for _, r := range w.routes {
@@ -137,6 +139,7 @@ func (w *Worker) Reload(ids []string, active []Rule) {
 		r := w.routes[symbol]
 		if len(rules) == 0 {
 			if r != nil {
+				close(r.draining)
 				close(r.inbox)
 				<-r.done
 				delete(w.routes, symbol)
@@ -145,7 +148,7 @@ func (w *Worker) Reload(ids []string, active []Rule) {
 			continue
 		}
 		if r == nil {
-			r = &route{inbox: make(chan job, 64), done: make(chan struct{})}
+			r = &route{inbox: make(chan job, 64), draining: make(chan struct{}), done: make(chan struct{})}
 			w.routes[symbol] = r
 			go w.run(r)
 			changed = true
@@ -171,6 +174,9 @@ func (w *Worker) run(r *route) {
 	defer close(r.done)
 	var state instrument
 	for j := range r.inbox {
+		if w.ctx.Err() != nil {
+			return
+		}
 		first := j.ticks[0]
 		if j.batch == nil && !first.ReceivedAt.IsZero() && first.Timestamp.Before(first.ReceivedAt.Truncate(time.Minute)) {
 			if err := w.correct(&state, j.plan, first); err != nil {
@@ -178,7 +184,7 @@ func (w *Worker) run(r *route) {
 			}
 			continue
 		}
-		next, u, err := state.apply(j.ctx, w, j.plan, j.ticks)
+		next, u, err := w.applyJob(state, j, r.draining)
 		if j.batch != nil {
 			j.batch.replies <- result{u, err}
 			<-j.batch.done
@@ -189,12 +195,42 @@ func (w *Worker) run(r *route) {
 		}
 		if err != nil {
 			stream.Logger(w.ctx).Warn("Live tick processing failed")
+			if !errors.Is(err, stream.ErrOrder) && !errors.Is(err, stream.ErrInvalid) {
+				return
+			}
 			continue
 		}
 		select {
 		case w.writes <- write{updates: []Update{u}}:
 			state = next
 		case <-w.ctx.Done():
+		}
+	}
+}
+
+// Retry the same live quote before advancing this symbol. apply reads storage
+// but only returns tentative state. HTTP batches report failures to their caller.
+func (w *Worker) applyJob(state instrument, j job, draining <-chan struct{}) (instrument, Update, error) {
+	for attempt := 0; ; attempt++ {
+		next, update, err := state.apply(j.ctx, w, j.plan, j.ticks)
+		if err == nil || j.batch != nil || errors.Is(err, stream.ErrOrder) || errors.Is(err, stream.ErrInvalid) || j.ctx.Err() != nil {
+			return next, update, err
+		}
+		// A broken symbol must not cancel the shared writer. Keep its bounded
+		// queue in order while active, but allow removal and shutdown to finish.
+		var stop <-chan struct{}
+		if attempt >= 2 {
+			stop = draining
+			if attempt == 2 {
+				stream.Logger(j.ctx).Warn("Live quote waiting for storage recovery")
+			}
+		}
+		select {
+		case <-j.ctx.Done():
+			return state, Update{}, j.ctx.Err()
+		case <-stop:
+			return state, Update{}, err
+		case <-time.After(100 * time.Millisecond << min(attempt, 4)):
 		}
 	}
 }
@@ -246,6 +282,11 @@ func valid(t stream.Tick) bool {
 
 // Live returns after bounded admission. A feed disconnect must not cancel an admitted tick.
 func (w *Worker) Live(ctx context.Context, ticks []stream.Tick) error {
+	if _, bounded := ctx.Deadline(); !bounded {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+	}
 	w.mu.RLock()
 	defer w.mu.RUnlock()
 	for _, t := range ticks {
@@ -269,6 +310,11 @@ func (w *Worker) Live(ctx context.Context, ticks []stream.Tick) error {
 
 // Process serializes HTTP batches, while live symbols outside a batch keep running.
 func (w *Worker) Process(ctx context.Context, ticks []stream.Tick) error {
+	if _, bounded := ctx.Deadline(); !bounded {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 12*time.Second)
+		defer cancel()
+	}
 	if len(ticks) == 0 {
 		return nil
 	}

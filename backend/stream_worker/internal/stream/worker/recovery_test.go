@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/shopspring/decimal"
@@ -198,4 +199,198 @@ func TestHistoryOutageDoesNotRearmTrueIndicator(t *testing.T) {
 	if h.calls != 2 {
 		t.Fatalf("want gap failure and next minute retry, got %d calls", h.calls)
 	}
+}
+
+type flakyRestore struct {
+	testStore
+	failures int
+	calls    int
+}
+
+func (s *flakyRestore) Restore(ctx context.Context, symbol string) (State, error) {
+	if symbol != "BTC/USD" {
+		return s.testStore.Restore(ctx, symbol)
+	}
+	s.calls++
+	if s.calls <= s.failures {
+		return State{}, errors.New("temporary read failure")
+	}
+	return s.testStore.Restore(ctx, symbol)
+}
+
+func TestLiveRestoreRetry(t *testing.T) {
+	for _, failures := range []int{1, 2} {
+		synctest.Test(t, func(t *testing.T) {
+			at := time.Now().UTC().Truncate(time.Minute)
+			s := &flakyRestore{failures: failures}
+			w := New(t.Context(), s, nil, time.Now)
+			w.Reload(nil, []Rule{{ID: "price", Symbols: []string{"BTC/USD"}, Condition: indexRule(t, `{"left":{"price":{}},"op":"gt","right":{"value":100}}`)}})
+			first := recoveryQuote(at, 101)
+			if err := w.Live(t.Context(), []stream.Tick{first, recoveryQuote(at.Add(time.Second), 99)}); err != nil {
+				t.Fatal(err)
+			}
+			w.Close()
+			if s.calls != failures+1 || len(s.alerts) != 1 || s.alerts[0].TriggeredAt != first.ReceivedAt || s.state[first.Symbol].Price.String() != "99" {
+				t.Fatalf("restore calls=%d alerts=%v final price=%s", s.calls, s.alerts, s.state[first.Symbol].Price)
+			}
+		})
+	}
+}
+
+func TestPriceOnlyGapThenAddIndicator(t *testing.T) {
+	at := time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC)
+	s := &testStore{}
+	h := &recoveryHistory{bars: []candle.Bar{recoveryBar(at.Add(time.Minute), 115)}}
+	w := New(t.Context(), s, h, func() time.Time { return at.Add(time.Hour) })
+	defer w.Close()
+	price := Rule{ID: "price", Symbols: []string{"BTC/USD"}, Condition: indexRule(t, `{"left":{"price":{}},"op":"gt","right":{"value":100}}`)}
+	w.Reload(nil, []Rule{price})
+	send := func(offset time.Duration, p int64) {
+		t.Helper()
+		if err := w.Process(t.Context(), []stream.Tick{recoveryQuote(at.Add(offset), p)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	send(0, 99)
+	send(2*time.Minute, 101)
+	if h.calls != 0 || len(s.alerts) != 1 || s.alerts[0].RuleID != "price" {
+		t.Fatalf("price-only: history calls=%d, alerts=%v", h.calls, s.alerts)
+	}
+	sma := Rule{ID: "sma", Symbols: price.Symbols, Condition: indexRule(t, `{"left":{"indicator":{"name":"sma","interval":"1min","time_period":2}},"op":"gt","right":{"value":105}}`)}
+	w.Reload(nil, []Rule{price, sma})
+	send(3*time.Minute, 102)
+	if h.calls != 1 || len(s.alerts) != 2 || s.alerts[1].RuleID != "sma" || s.alerts[1].Indicators["sma"] != "108" {
+		t.Fatalf("warm-up after price gap: calls=%d alerts=%v", h.calls, s.alerts)
+	}
+}
+
+func TestLiveRetriesAreIsolated(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		at := time.Now().UTC().Truncate(time.Minute)
+		s := &flakyRestore{failures: 3}
+		w := New(t.Context(), s, nil, time.Now)
+		defer w.Close()
+		w.Reload(nil, []Rule{{ID: "price", Symbols: []string{"BTC/USD", "EUR/USD"}, Condition: indexRule(t, `{"left":{"price":{}},"op":"gt","right":{"value":100}}`)}})
+		first := recoveryQuote(at, 101)
+		if err := w.Live(t.Context(), []stream.Tick{first, recoveryQuote(at.Add(time.Second), 99)}); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		time.Sleep(290 * time.Millisecond)
+		healthy := first
+		healthy.Symbol = "EUR/USD"
+		if err := w.Live(t.Context(), []stream.Tick{healthy}); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		time.Sleep(100 * time.Millisecond)
+		synctest.Wait()
+		s.mu.Lock()
+		saved := slices.Clone(s.alerts)
+		s.mu.Unlock()
+		if w.Err() != nil || len(saved) != 1 || saved[0].Symbol != healthy.Symbol {
+			t.Fatalf("healthy route interrupted: %v, %v", w.Err(), saved)
+		}
+		time.Sleep(time.Second)
+		synctest.Wait()
+		if s.calls != 4 || len(s.alerts) != 2 || s.alerts[1].TriggeredAt != first.ReceivedAt || s.state[first.Symbol].Price.String() != "99" {
+			t.Fatalf("lost delayed tick: %+v", s.alerts)
+		}
+	})
+}
+
+func TestRemoveRouteDuringRestoreFailure(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		at := time.Now().UTC().Truncate(time.Minute)
+		s := &flakyRestore{failures: 100}
+		w := New(t.Context(), s, nil, time.Now)
+		defer w.Close()
+		w.Reload(nil, []Rule{{ID: "price", Symbols: []string{"BTC/USD"}, Condition: indexRule(t, `{"left":{"price":{}},"op":"gt","right":{"value":100}}`)}})
+		if err := w.Live(t.Context(), []stream.Tick{recoveryQuote(at, 101), recoveryQuote(at.Add(time.Second), 99)}); err != nil {
+			t.Fatal(err)
+		}
+		w.Reload([]string{"price"}, nil)
+		if s.calls != 3 || s.commits != 0 || w.Err() != nil {
+			t.Fatalf("unexpected drain: %d attempts, %d commits, %v", s.calls, s.commits, w.Err())
+		}
+	})
+}
+
+func TestProviderCloseAfterPriceOnlyGap(t *testing.T) {
+	for _, interval := range []string{"5min", "1h"} {
+		t.Run(interval, func(t *testing.T) {
+			at := time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC)
+			bar := recoveryBar(at, 115)
+			bar.Interval = interval
+			s := &testStore{}
+			h := &recoveryHistory{bars: []candle.Bar{bar}}
+			w := New(t.Context(), s, h, time.Now)
+			defer w.Close()
+			price := Rule{ID: "price", Symbols: []string{"BTC/USD"}, Condition: indexRule(t, `{"left":{"price":{}},"op":"gt","right":{"value":100}}`)}
+			w.Reload(nil, []Rule{price})
+			boundary := at.Add(candle.Duration(interval))
+			for _, quote := range []stream.Tick{recoveryQuote(at, 99), recoveryQuote(boundary, 101)} {
+				if err := w.Process(t.Context(), []stream.Tick{quote}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if h.calls != 0 {
+				t.Fatal("unnecessary price-only backfill")
+			}
+			sma := Rule{ID: "sma", Symbols: price.Symbols, Condition: indexRule(t, `{"left":{"indicator":{"name":"sma","interval":"`+interval+`","time_period":1}},"op":"gt","right":{"value":105}}`)}
+			w.Reload(nil, []Rule{price, sma})
+			if err := w.Process(t.Context(), []stream.Tick{recoveryQuote(boundary.Add(time.Minute), 102)}); err != nil {
+				t.Fatal(err)
+			}
+			if len(s.alerts) != 2 || s.alerts[1].Indicators["sma"] != "115" {
+				t.Fatalf("used partial local close: %+v", s.alerts)
+			}
+		})
+	}
+}
+
+func TestWarmHistoryRetainsRecordedIndicators(t *testing.T) {
+	at := time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC)
+	stored := recoveryBar(at, 99)
+	stored.Indicators = map[string]decimal.Decimal{"existing": decimal.NewFromInt(42)}
+	partial := recoveryBar(at, 90)
+	partial.Interval = "5min"
+	fresh := recoveryBar(at, 115)
+	fresh.Interval = "5min"
+	merged := warmHistory([]candle.Bar{stored, partial}, []candle.Bar{recoveryBar(at, 100), fresh})
+	if len(merged) != 2 {
+		t.Fatalf("expected one bar per interval: %+v", merged)
+	}
+	for _, bar := range merged {
+		if bar.Interval == "1min" && (bar.Indicators["existing"].String() != "42" || bar.Close.String() != "99") {
+			t.Fatal("overwrote a previously evaluated local candle")
+		}
+		if bar.Interval == "5min" && bar.Close.String() != "115" {
+			t.Fatal("kept an incomplete local candle")
+		}
+	}
+}
+
+func TestFullRetryQueueReleasesAdmissionLock(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := &flakyRestore{failures: 1000}
+		w := New(t.Context(), s, nil, time.Now)
+		defer w.Close()
+		w.Reload(nil, []Rule{{ID: "price", Symbols: []string{"BTC/USD"}, Condition: indexRule(t, `{"left":{"price":{}},"op":"gt","right":{"value":100}}`)}})
+		quote := recoveryQuote(time.Now().UTC().Truncate(time.Minute), 101)
+		ticks := make([]stream.Tick, cap(w.routes[quote.Symbol].inbox)+2)
+		for i := range ticks {
+			ticks[i] = quote
+		}
+		if err := w.Live(context.Background(), ticks); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("unbounded live admission: %v", err)
+		}
+		if err := w.Process(context.Background(), ticks[:1]); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("unbounded batch admission: %v", err)
+		}
+		w.Reload([]string{"price"}, nil)
+		if s.commits != 0 || w.Err() != nil {
+			t.Fatalf("unexpected drain: %d commits, %v", s.commits, w.Err())
+		}
+	})
 }

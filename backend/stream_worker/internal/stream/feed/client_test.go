@@ -31,7 +31,7 @@ func expectCommand(t *testing.T, ws *websocket.Conn, action, names string) bool 
 	return true
 }
 
-func TestReconnectOnNewSymbol(t *testing.T) {
+func TestUpdateSubscriptionsInPlace(t *testing.T) {
 	t.Parallel()
 	// The full sequence must finish before the first periodic refresh.
 	ctx, cancel := context.WithTimeout(t.Context(), refresh)
@@ -50,26 +50,19 @@ func TestReconnectOnNewSymbol(t *testing.T) {
 			return true
 		}
 		const price = `{"event":"price","symbol":"A","price":1,"timestamp":1}`
-		switch connections.Add(1) {
-		case 1:
-			if !expectCommand(t, ws, "subscribe", "A,B,RETRY") ||
-				!sendFrame(`{"event":"subscribe-status","status":"warning","fails":[{"symbol":"RETRY"}]}`) ||
-				!sendFrame(price) || !expectCommand(t, ws, "subscribe", "RETRY") ||
-				!sendFrame(price) || !expectCommand(t, ws, "unsubscribe", "B") ||
-				!sendFrame(price) {
-				return
-			}
-			var msg string
-			if websocket.Message.Receive(ws, &msg) == nil {
-				t.Errorf("unexpected command on the old connection: %s", msg)
-			}
-		case 2:
-			if expectCommand(t, ws, "subscribe", "A,C,RETRY") && sendFrame(price) {
-				<-ctx.Done()
-			}
-		default:
-			t.Error("unexpected extra connection")
+		if connections.Add(1) != 1 {
+			t.Error("adding a symbol interrupted the existing subscription")
+			return
 		}
+		if !expectCommand(t, ws, "subscribe", "A,B,RETRY") ||
+			!sendFrame(`{"event":"subscribe-status","status":"warning","fails":[{"symbol":"RETRY"}]}`) ||
+			!sendFrame(price) || !expectCommand(t, ws, "subscribe", "RETRY") ||
+			!sendFrame(price) || !expectCommand(t, ws, "unsubscribe", "B") ||
+			!sendFrame(price) || !expectCommand(t, ws, "subscribe", "C") ||
+			!sendFrame(price) || !sendFrame(`{"event":"price","symbol":"C","price":2,"timestamp":2}`) {
+			return
+		}
+		<-ctx.Done()
 	}))
 	defer server.Close()
 
@@ -87,18 +80,27 @@ func TestReconnectOnNewSymbol(t *testing.T) {
 		if len(changes) != 0 {
 			t.Fatal("pending changes should be coalesced before reading the snapshot")
 		}
-		return snapshots[step], nil
-	}, func(context.Context, []stream.Tick) error {
+		return snapshots[min(step, len(snapshots)-1)], nil
+	}, func(_ context.Context, ticks []stream.Tick) error {
+		if step == len(snapshots) {
+			if len(ticks) != 1 || ticks[0].Symbol != "C" {
+				t.Fatal("missing new symbol")
+			}
+			cancel()
+			return nil
+		}
+		if len(ticks) != 1 || ticks[0].Symbol != "A" {
+			t.Fatal("lost original symbol")
+		}
 		step++
 		if step == len(snapshots) {
-			cancel()
 			return nil
 		}
 		changes <- struct{}{}
 		changes <- struct{}{}
 		return nil
 	})
-	if !errors.Is(err, context.Canceled) || step != len(snapshots) || connections.Load() != 2 {
+	if !errors.Is(err, context.Canceled) || step != len(snapshots) || connections.Load() != 1 {
 		t.Fatalf("step %d, connections %d, error %v", step, connections.Load(), err)
 	}
 }

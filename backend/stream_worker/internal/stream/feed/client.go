@@ -37,8 +37,6 @@ type sink func(context.Context, []stream.Tick) error
 // A rejected symbol stays in the requested set with a false value until retry.
 type subscriptions map[string]bool
 
-var errNewSymbol = errors.New("new feed symbol")
-
 // Run reconnects with the current symbols until cancellation, returning ctx.Err().
 func (c Client) Run(ctx context.Context, symbols func(context.Context) ([]string, error), process func(context.Context, []stream.Tick) error) error {
 	if c.Logger == nil {
@@ -62,10 +60,6 @@ func (c Client) Run(ctx context.Context, symbols func(context.Context) ([]string
 		active, err := c.current(ctx, symbols)
 		if err == nil && len(active) != 0 {
 			err = c.session(ctx, cfg, active, symbols, process)
-			if errors.Is(err, errNewSymbol) {
-				delay = refresh
-				continue
-			}
 		}
 		if err == nil || time.Since(started) >= heartbeat {
 			delay = refresh
@@ -145,14 +139,6 @@ func (c Client) session(ctx context.Context, cfg *websocket.Config, active subsc
 		if err != nil {
 			c.Logger.Warn("Cannot refresh feed subscriptions")
 			return nil
-		}
-		// A poll can win the select just before the change notification.
-		if c.Changes != nil {
-			for symbol := range next {
-				if _, known := active[symbol]; !known {
-					return errNewSymbol
-				}
-			}
 		}
 		if len(next) > 0 {
 			if err := update(conn, active, next); err != nil {
