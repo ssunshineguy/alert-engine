@@ -59,7 +59,7 @@ func TestRestartClosesPendingMinuteOnFirstTick(t *testing.T) {
 	run(recoveryQuote(at, 101))
 	first := recoveryQuote(at.Add(time.Minute), 97)
 	run(first)
-	if len(s.alerts) != 1 || s.alerts[0].RuleID != rule.ID || s.alerts[0].TriggeredAt != first.ReceivedAt || s.alerts[0].Indicators["sma"] != "101" {
+	if len(s.alerts) != 1 || s.alerts[0].RuleID != rule.ID || s.alerts[0].TriggeredAt != first.Timestamp || s.alerts[0].Indicators["sma"] != "101" {
 		t.Fatalf("expected a single 99 to 101 crossing on the first tick after restart, got %+v", s.alerts)
 	}
 }
@@ -82,7 +82,7 @@ func TestWarmFailureKeepsPriceAlertsAndRetriesNextMinute(t *testing.T) {
 	if err := w.Process(t.Context(), []stream.Tick{{Symbol: first.Symbol, Timestamp: at.Add(20 * time.Second), Price: decimal.NewFromInt(103)}}); err != nil {
 		t.Fatal(err)
 	}
-	if h.calls != 1 || len(s.alerts) != 1 || s.alerts[0].RuleID != "price" || s.alerts[0].TriggeredAt != first.ReceivedAt {
+	if h.calls != 1 || len(s.alerts) != 1 || s.alerts[0].RuleID != "price" || s.alerts[0].TriggeredAt != first.Timestamp {
 		t.Fatalf("expected one warm-up attempt and the first price alert, got %d attempts and %+v", h.calls, s.alerts)
 	}
 	now = now.Add(time.Minute)
@@ -93,7 +93,7 @@ func TestWarmFailureKeepsPriceAlertsAndRetriesNextMinute(t *testing.T) {
 	if err := w.Process(t.Context(), []stream.Tick{{Symbol: first.Symbol, Timestamp: now, Price: next.Price}}); err != nil {
 		t.Fatal(err)
 	}
-	if h.calls != 2 || len(s.alerts) != 2 || s.alerts[1].RuleID != "sma" || s.alerts[1].TriggeredAt != next.ReceivedAt || s.alerts[1].Indicators["sma"] != "101" {
+	if h.calls != 2 || len(s.alerts) != 2 || s.alerts[1].RuleID != "sma" || s.alerts[1].TriggeredAt != next.Timestamp || s.alerts[1].Indicators["sma"] != "101" {
 		t.Fatalf("expected one retry and recovered SMA(2) of 101, got %d attempts and %+v", h.calls, s.alerts)
 	}
 }
@@ -125,7 +125,7 @@ func TestCorrectionDoesNotFireOnNextTick(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(s.alerts) != 1 || s.alerts[0].TriggeredAt != rising.ReceivedAt {
+	if len(s.alerts) != 1 || s.alerts[0].TriggeredAt != rising.Timestamp {
 		t.Fatalf("expected only the new rising edge after restart, got %+v", s.alerts)
 	}
 }
@@ -145,7 +145,7 @@ func TestWarmOpenIntervalAndBackfillGap(t *testing.T) {
 		t.Fatal(err)
 	}
 	w.Close()
-	if len(store.alerts) != 1 || store.alerts[0].TriggeredAt != next.ReceivedAt || store.alerts[0].Indicators["sma"] != "93" {
+	if len(store.alerts) != 1 || store.alerts[0].TriggeredAt != next.Timestamp || store.alerts[0].Indicators["sma"] != "93" {
 		t.Fatalf("warm and gap: %+v", store.alerts)
 	}
 	minutes, five := 0, 0
